@@ -34,6 +34,23 @@ const EXT_TO_MIME = {
 
 const ESBUILD_EXTS = new Set(['.ts', '.jsx', '.tsx']);
 
+const ZIP_LIMITS = {
+  maxEntries: 10000,
+  maxUncompressedBytes: 256 * 1024 * 1024,
+};
+
+function createZipLimitError(message) {
+  const error = new Error(message);
+  error.code = 'ARCHIVE_LIMIT_EXCEEDED';
+  error.status = 413;
+  return error;
+}
+
+function clampLimit(value, maximum) {
+  if (!Number.isFinite(value) || value <= 0) return maximum;
+  return Math.min(Math.floor(value), maximum);
+}
+
 /**
  * Optimizes an in-memory ZIP archive recursively without temporary disk I/O.
  *
@@ -46,7 +63,30 @@ async function optimizeZip(zipBuffer, options = {}) {
   const uint8Input = zipBuffer instanceof Uint8Array ? zipBuffer : new Uint8Array(zipBuffer);
 
   // Decompress in-memory
-  const unzipped = fflate.unzipSync(uint8Input);
+  const maxEntries = clampLimit(options.maxEntries, ZIP_LIMITS.maxEntries);
+  const maxUncompressedBytes = clampLimit(
+    options.maxUncompressedBytes,
+    ZIP_LIMITS.maxUncompressedBytes
+  );
+  let entryCount = 0;
+  let uncompressedBytes = 0;
+
+  const unzipped = fflate.unzipSync(uint8Input, {
+    filter(file) {
+      entryCount++;
+      if (entryCount > maxEntries) {
+        throw createZipLimitError(`ZIP archive exceeds the maximum of ${maxEntries} entries.`);
+      }
+
+      uncompressedBytes += file.originalSize;
+      if (uncompressedBytes > maxUncompressedBytes) {
+        throw createZipLimitError(
+          `ZIP archive exceeds the maximum uncompressed size of ${maxUncompressedBytes} bytes.`
+        );
+      }
+      return true;
+    },
+  });
 
   const fileNames = Object.keys(unzipped);
   const optimizedFiles = {};

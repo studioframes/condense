@@ -68,6 +68,8 @@ export interface ArchiveOptions {
   method?: OptimizationMethod;
   keepFormat?: boolean;
   ignorePatterns?: string[];
+  maxEntries?: number;
+  maxUncompressedBytes?: number;
 }
 
 export interface FontOptions {

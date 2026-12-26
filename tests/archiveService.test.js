@@ -35,3 +35,27 @@ test('archiveService - optimizes in-memory zip archive', async () => {
   const htmlContent = fflate.strFromU8(extracted['index.html']);
   assert.ok(htmlContent.includes('Hello World'));
 });
+
+test('archiveService - rejects archives with too many entries', async () => {
+  const files = {
+    'one.txt': fflate.strToU8('one'),
+    'two.txt': fflate.strToU8('two'),
+  };
+  const zipBuffer = Buffer.from(fflate.zipSync(files));
+
+  await assert.rejects(
+    optimizeZip(zipBuffer, { maxEntries: 1 }),
+    (error) => error.code === 'ARCHIVE_LIMIT_EXCEEDED' && error.status === 413
+  );
+});
+
+test('archiveService - rejects archives that exceed uncompressed size', async () => {
+  const zipBuffer = Buffer.from(fflate.zipSync({
+    'large.txt': fflate.strToU8('1234567890'),
+  }));
+
+  await assert.rejects(
+    optimizeZip(zipBuffer, { maxUncompressedBytes: 9 }),
+    (error) => error.code === 'ARCHIVE_LIMIT_EXCEEDED' && error.status === 413
+  );
+});
