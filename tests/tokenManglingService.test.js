@@ -41,3 +41,20 @@ test('tokenManglingService - coordinated mangling of classes and ids across HTML
   assert.ok(result.stats.classesMangled >= 2);
   assert.ok(result.stats.idsMangled >= 1);
 });
+
+test('tokenManglingService - mangles many selectors in a single pass', () => {
+  const selectors = Array.from({ length: 1000 }, (_, index) => `.selector-${index}`);
+  const css = `${selectors.join(' { display: block; }\n')}`;
+  const js = selectors.map((selector) => `el.className === '${selector.slice(1)}'`).join(';');
+  const html = `<div class="${selectors.map((selector) => selector.slice(1)).join(' ')}"></div>`;
+
+  const result = mangleTokens({ html, css, js });
+  const outCss = result.css.toString('utf8');
+  const outJs = result.js.toString('utf8');
+
+  assert.equal(result.stats.classesMangled, 1000);
+  assert.ok(!outCss.includes('.selector-0'));
+  assert.ok(!outCss.includes('.selector-999'));
+  assert.ok(!outJs.includes("'selector-0'"));
+  assert.ok(!outJs.includes("'selector-999'"));
+});
