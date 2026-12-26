@@ -7,6 +7,33 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
+function parseVideoDimension(value, name) {
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && value > 0 && value <= 16384) {
+      return value;
+    }
+  } else if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isInteger(parsed) && parsed > 0 && parsed <= 16384) {
+      return parsed;
+    }
+  }
+
+  throw new TypeError(`${name} must be an integer between 1 and 16384`);
+}
+
+function parseVideoFps(value) {
+  if ((typeof value === 'number' || typeof value === 'string') &&
+      (typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(value))) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 240) {
+      return parsed;
+    }
+  }
+
+  throw new TypeError('fps must be a number greater than 0 and at most 240');
+}
+
 /**
  * Extracts the first frame of a video as a WebP image thumbnail.
  */
@@ -16,8 +43,8 @@ async function extractVideoThumbnail(buffer, options = {}) {
     const args = ['-protocol_whitelist', 'pipe,fd', '-i', 'pipe:0', '-vframes', '1'];
 
     if (options.width || options.height) {
-      const w = options.width || -1;
-      const h = options.height || -1;
+      const w = options.width ? parseVideoDimension(options.width, 'width') : -1;
+      const h = options.height ? parseVideoDimension(options.height, 'height') : -1;
       args.push('-vf', `scale=${w}:${h}`);
     }
 
@@ -78,8 +105,8 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
     // Video filters (scaling, FPS limit)
     const videoFilters = [];
     if (options.width || options.height) {
-      const w = options.width || -1;
-      const h = options.height || -1;
+      const w = options.width ? parseVideoDimension(options.width, 'width') : -1;
+      const h = options.height ? parseVideoDimension(options.height, 'height') : -1;
       videoFilters.push(`scale=${w}:${h}`);
     } else if (isExtreme) {
       videoFilters.push('scale=480:-2'); // Keep divisible by 2 for H.264
@@ -88,7 +115,7 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
     }
 
     if (options.fps) {
-      videoFilters.push(`fps=${options.fps}`);
+      videoFilters.push(`fps=${parseVideoFps(options.fps)}`);
     }
 
     if (videoFilters.length > 0) {
