@@ -78,3 +78,16 @@ test('imageService - generateResponsiveMatrix creates multi-breakpoint variants'
   assert(pictureHtml.includes('<source type="image/jpeg"'));
   assert(pictureHtml.includes('alt="Responsive test banner"'));
 });
+
+test('imageService - generateResponsiveMatrix bounds custom widths', async (_t) => {
+  const buffer = await createSolidImage(400, 300, { r: 50, g: 100, b: 150 }, 'png');
+  const result = await generateResponsiveMatrix(buffer, 'image/png', {
+    widths: [...Array(100).fill(100), 200, 300, 400, 500, 600, 700, 800, 900, 1000, 11000],
+    formats: ['webp', 'jpeg'],
+    method: 'balanced',
+  });
+
+  assert(result.variants.length === 10);
+  assert(result.variants.every((variant) => variant.width >= 1 && variant.width <= 10000));
+  assert(result.variants.every((variant) => variant.width <= 400 * 1.25));
+});
