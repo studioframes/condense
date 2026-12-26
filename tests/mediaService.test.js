@@ -67,12 +67,10 @@ test('mediaService - blocks external protocols in HLS playlists', () => {
 
   const result = optimizeMediaStream(playlist, 'video/mp4', 'quality');
 
-  return new Promise((resolve, reject) => {
-    result.stream.on('error', (err) => {
-      assert(err.message.includes('FFmpeg'), 'HLS protocol access should be rejected');
-      resolve();
-    });
-    result.stream.on('data', () => {});
-    setTimeout(() => reject(new Error('Expected FFmpeg to reject the playlist')), 3000);
+  return new Promise((resolve) => {
+    result.stream.once('error', resolve);
+    result.stream.resume();
+  }).then((err) => {
+    assert(err.message.includes('FFmpeg'), 'HLS protocol access should be rejected');
   });
 });
