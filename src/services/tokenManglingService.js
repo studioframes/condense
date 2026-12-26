@@ -24,6 +24,81 @@ function createIdGenerator(reservedSet = new Set()) {
 }
 
 /**
+ * Replaces a CSS token in a single pass. This avoids repeatedly scanning the
+ * entire stylesheet once for every discovered class or ID.
+ */
+function mangleCss(cssStr, classMap, idMap) {
+  return cssStr.replace(/([.#])([a-zA-Z0-9_-]+)/g, (match, prefix, name) => {
+    if (prefix === '.' && classMap.has(name)) {
+      return `.${classMap.get(name)}`;
+    }
+    if (prefix === '#' && idMap.has(name)) {
+      return `#${idMap.get(name)}`;
+    }
+    return match;
+  });
+}
+
+/**
+ * Replaces quoted JavaScript string values in one pass.
+ */
+function mangleJs(jsStr, classMap, idMap) {
+  let transformed = '';
+  let cursor = 0;
+
+  while (cursor < jsStr.length) {
+    let start = cursor;
+    while (start < jsStr.length && jsStr[start] !== '"' && jsStr[start] !== "'" && jsStr[start] !== '`') {
+      start++;
+    }
+    if (start >= jsStr.length) {
+      transformed += jsStr.slice(cursor);
+      break;
+    }
+
+    transformed += jsStr.slice(cursor, start);
+    const quote = jsStr[start];
+    let end = start + 1;
+
+    while (end < jsStr.length) {
+      if (jsStr[end] === '\\') {
+        end += 2;
+        continue;
+      }
+      if (jsStr[end] === quote) {
+        break;
+      }
+      end++;
+    }
+
+    if (end >= jsStr.length) {
+      transformed += jsStr.slice(start);
+      break;
+    }
+
+    let content = jsStr.slice(start + 1, end);
+    if (content.startsWith('.')) {
+      const name = content.slice(1);
+      if (classMap.has(name)) {
+        content = `.${classMap.get(name)}`;
+      }
+    } else if (content.startsWith('#')) {
+      const name = content.slice(1);
+      if (idMap.has(name)) {
+        content = `#${idMap.get(name)}`;
+      }
+    } else if (classMap.has(content)) {
+      content = classMap.get(content);
+    }
+
+    transformed += quote + content + quote;
+    cursor = end + 1;
+  }
+
+  return transformed;
+}
+
+/**
  * Coordinated Token Mangling across HTML, CSS, and JavaScript.
  * Minifies class names and element IDs in tandem across all three layers.
  *
@@ -93,16 +168,7 @@ function mangleTokens(bundle, options = {}) {
   // 3. Transform CSS
   let transformedCss = cssStr;
   if (cssStr) {
-    // Replace class selectors (.oldClass -> .newClass)
-    for (const [oldClass, newClass] of classMap.entries()) {
-      const escaped = oldClass.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-      transformedCss = transformedCss.replace(new RegExp(`\\.${escaped}(?=[\\s,.:>~+[{()}-]|$)`, 'g'), `.${newClass}`);
-    }
-    // Replace ID selectors (#oldId -> #newId)
-    for (const [oldId, newId] of idMap.entries()) {
-      const escaped = oldId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-      transformedCss = transformedCss.replace(new RegExp(`#${escaped}(?=[\\s,.:>~+[{()}-]|$)`, 'g'), `#${newId}`);
-    }
+    transformedCss = mangleCss(cssStr, classMap, idMap);
   }
 
   // 4. Transform HTML
@@ -126,15 +192,7 @@ function mangleTokens(bundle, options = {}) {
   // 5. Transform JS (string occurrences matching class selectors and IDs)
   let transformedJs = jsStr;
   if (jsStr) {
-    for (const [oldClass, newClass] of classMap.entries()) {
-      const escaped = oldClass.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-      transformedJs = transformedJs.replace(new RegExp(`(['"\`])\\.${escaped}\\1`, 'g'), `$1.${newClass}$1`);
-      transformedJs = transformedJs.replace(new RegExp(`(['"\`])${escaped}\\1`, 'g'), `$1${newClass}$1`);
-    }
-    for (const [oldId, newId] of idMap.entries()) {
-      const escaped = oldId.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-      transformedJs = transformedJs.replace(new RegExp(`(['"\`])#${escaped}\\1`, 'g'), `$1#${newId}$1`);
-    }
+    transformedJs = mangleJs(jsStr, classMap, idMap);
   }
 
   const origLen = Buffer.byteLength(htmlStr) + Buffer.byteLength(cssStr) + Buffer.byteLength(jsStr);
