@@ -36,3 +36,18 @@ test('svgSpriteService - packs object map of SVGs', async () => {
   assert.ok(result.symbolIds.includes('icon-circle'));
   assert.strictEqual(typeof result.stats.savings, 'number');
 });
+
+test('svgSpriteService - removes executable SVG content', async () => {
+  const result = await packSvgSprites([
+    {
+      id: 'malicious',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><rect onclick="alert(3)" width="10" height="10"/><a href="javascript:alert(4)"><text>x</text></a></svg>',
+    },
+  ]);
+
+  const xml = result.buffer.toString('utf8');
+  assert.ok(!xml.includes('<script'));
+  assert.ok(!xml.includes('onload'));
+  assert.ok(!xml.includes('onclick'));
+  assert.ok(!xml.includes('javascript:'));
+});

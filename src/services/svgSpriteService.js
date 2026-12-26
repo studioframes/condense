@@ -99,6 +99,7 @@ async function packSvgSprites(items, options = {}) {
             },
           },
         },
+        { name: 'removeScripts' },
       ],
     });
     const optimizedSvg = optimized.data;
@@ -137,6 +138,7 @@ async function packSvgSprites(items, options = {}) {
           },
         },
       },
+      { name: 'removeScripts' },
     ],
     js2svg: {
       indent: method === 'quality' ? 2 : 0,
