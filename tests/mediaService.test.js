@@ -55,3 +55,22 @@ test('mediaService - optimizeMediaStream error handling', (_t) => {
     setTimeout(resolve, 2000);
   });
 });
+
+test('mediaService - blocks external protocols in HLS playlists', () => {
+  const playlist = Buffer.from([
+    '#EXTM3U',
+    '#EXT-X-MEDIA-SEQUENCE:0',
+    '#EXT-X-TARGETDURATION:10',
+    'http://127.0.0.1:1/segment.ts',
+    '#EXT-X-ENDLIST',
+  ].join('\n'));
+
+  const result = optimizeMediaStream(playlist, 'video/mp4', 'quality');
+
+  return new Promise((resolve) => {
+    result.stream.once('error', resolve);
+    result.stream.resume();
+  }).then((err) => {
+    assert(err.message.includes('FFmpeg'), 'HLS protocol access should be rejected');
+  });
+});

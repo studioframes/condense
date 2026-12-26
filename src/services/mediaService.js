@@ -13,7 +13,7 @@ const fs = require('fs');
 async function extractVideoThumbnail(buffer, options = {}) {
   return new Promise((resolve, reject) => {
     const inputStream = Readable.from(buffer);
-    const args = ['-i', 'pipe:0', '-vframes', '1'];
+    const args = ['-protocol_whitelist', 'pipe,fd', '-i', 'pipe:0', '-vframes', '1'];
 
     if (options.width || options.height) {
       const w = options.width || -1;
@@ -55,7 +55,7 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
   const outputStream = new PassThrough();
 
   let outMime = mimeType;
-  const args = ['-i', 'pipe:0'];
+  const args = ['-protocol_whitelist', 'pipe,fd', '-i', 'pipe:0'];
   let tempPath = null;
 
   if (isVideo) {
