@@ -42,6 +42,24 @@ test('mediaService - optimizeMediaStream handles extreme mode', (_t) => {
   result.stream.on('error', () => {});
 });
 
+test('mediaService - rejects FFmpeg filter parameter injection', (_t) => {
+  const testBuffer = Buffer.from([0x00, 0x00, 0x00, 0x20]);
+
+  assert.throws(
+    () => optimizeMediaStream(testBuffer, 'video/mp4', 'quality', {
+      width: '640:drawtext=textfile=/tmp/secret',
+    }),
+    /width must be an integer/
+  );
+
+  assert.throws(
+    () => optimizeMediaStream(testBuffer, 'video/mp4', 'quality', {
+      fps: '30,drawtext=textfile=/tmp/secret',
+    }),
+    /fps must be a number/
+  );
+});
+
 test('mediaService - optimizeMediaStream error handling', (_t) => {
   return new Promise((resolve) => {
     const testBuffer = Buffer.from([0xff, 0xfb, 0x10, 0x00]);

@@ -109,6 +109,7 @@ async function optimizeFile(req, res, next) {
     // Parse options
     const width = req.query.width || req.body.width || resolvedOptions.width;
     const height = req.query.height || req.body.height || resolvedOptions.height;
+    const fps = req.query.fps || req.body.fps || resolvedOptions.fps;
     const fit = req.query.fit || req.body.fit || resolvedOptions.fit;
     const gravity = req.query.gravity || req.body.gravity || req.query.cropStrategy || req.body.cropStrategy || resolvedOptions.cropStrategy;
     const faststart = req.query.faststart === 'true' || req.body.faststart === 'true' || resolvedOptions.faststart;
@@ -129,6 +130,7 @@ async function optimizeFile(req, res, next) {
     const options = {
       width,
       height,
+      fps,
       fit,
       gravity,
       cropStrategy: gravity,
