@@ -154,9 +154,32 @@ async function optimizeFile(req, res, next) {
     // Responsive Matrix Generation
     if (responsive && IMAGE_MIMES.includes(mimeType)) {
       const widthsParam = req.query.widths || req.body.widths;
-      const customWidths = widthsParam
-        ? (Array.isArray(widthsParam) ? widthsParam : String(widthsParam).split(',').map((w) => parseInt(w.trim(), 10)))
-        : undefined;
+      let customWidths;
+      if (widthsParam) {
+        if (Array.isArray(widthsParam) && widthsParam.length > 12) {
+          return res.status(400).json({ error: 'A maximum of 12 responsive widths is allowed.' });
+        }
+        if (!Array.isArray(widthsParam) && String(widthsParam).length > 1024) {
+          return res.status(400).json({ error: 'Responsive widths parameter is too large.' });
+        }
+
+        const rawWidths = (Array.isArray(widthsParam) ? widthsParam : [widthsParam])
+          .flatMap((value) => String(value).split(','))
+          .map((value) => value.trim());
+
+        if (rawWidths.length > 12) {
+          return res.status(400).json({ error: 'A maximum of 12 responsive widths is allowed.' });
+        }
+
+        if (rawWidths.some((value) => !/^\d+$/.test(value))) {
+          return res.status(400).json({ error: 'Responsive widths must be positive integers.' });
+        }
+
+        customWidths = [...new Set(rawWidths.map((value) => Number(value)))];
+        if (customWidths.some((width) => width < 1 || width > 10000)) {
+          return res.status(400).json({ error: 'Responsive widths must be between 1 and 10000.' });
+        }
+      }
 
       const matrix = await generateResponsiveMatrix(fileBuffer, mimeType, {
         widths: customWidths,

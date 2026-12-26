@@ -217,7 +217,17 @@ async function optimizePerceptualImage(buffer, mimeType, options = {}) {
  * Generates an optimized responsive matrix across requested breakpoints and formats.
  */
 async function generateResponsiveMatrix(buffer, mimeType, options = {}) {
-  const widths = options.widths || [320, 640, 1024, 1920];
+  const requestedWidths = options.widths || [320, 640, 1024, 1920];
+  const limitedWidths = [];
+  const seenWidths = new Set();
+  for (const value of Array.isArray(requestedWidths) ? requestedWidths : [requestedWidths]) {
+    const width = Number(value);
+    if (Number.isInteger(width) && width >= 1 && width <= 10000 && !seenWidths.has(width)) {
+      seenWidths.add(width);
+      limitedWidths.push(width);
+      if (limitedWidths.length === 12) break;
+    }
+  }
   const formats = options.formats || ['avif', 'webp', 'jpeg'];
   const method = options.method || 'balanced';
   const fit = options.fit || 'cover';
@@ -229,7 +239,7 @@ async function generateResponsiveMatrix(buffer, mimeType, options = {}) {
   const aspectRatio = origWidth / origHeight;
 
   // Filter requested widths to not upscale beyond original image width
-  const targetWidths = widths.filter((w) => w <= origWidth * 1.25);
+  const targetWidths = limitedWidths.filter((w) => w <= origWidth * 1.25);
   if (targetWidths.length === 0) targetWidths.push(origWidth);
 
   const variants = [];

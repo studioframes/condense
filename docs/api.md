@@ -80,7 +80,7 @@ Generates multi-resolution variants across standard breakpoints and modern forma
 - `buffer` (Buffer): Input image buffer.
 - `mimeType` (string): Input MIME type.
 - `options` (object):
-  - `widths` (number[], default: `[320, 640, 1024, 1920]`): Breakpoint widths.
+  - `widths` (number[], default: `[320, 640, 1024, 1920]`): Breakpoint widths. A maximum of 12 unique widths is accepted, each from 1 to 10000 pixels.
   - `formats` (string[], default: `['avif', 'webp']`): Output formats.
   - `method` (string): `'quality'`, `'balanced'`, or `'extreme'`.
 
