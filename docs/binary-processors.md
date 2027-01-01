@@ -112,3 +112,18 @@ const { optimizePdf } = require('@studioframes/condense');
 const { buffer, originalSize, optimizedSize } = await optimizePdf(rawPdfBuffer);
 console.log(`PDF size reduced from ${originalSize} to ${optimizedSize} bytes`);
 ```
+
+---
+
+## 5. Benchmark Snapshot
+
+Measured from the `demo/` benchmark suite on Node.js v22.24.0 (4-core x64 CPU). See [`demo/README.md`](../demo/README.md) for the full 25-file table.
+
+| Sample | Original | Quality | Balanced | Extreme | Max Reduction | Time (Q / B / E) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `module.wasm` | 2.6 KB | 1.4 KB | 694 B | 41 B | -98.5% | 0.16 / 0.03 / 0.02 ms |
+| `font.ttf` | 4.6 KB | 276 B | 276 B | 276 B | -94.1% | 0.16 / 0.03 / 0.03 ms |
+| `bundle.zip` | 212.3 KB | 132.6 KB | 75.6 KB | 71.9 KB | -66.1% | 576.9 / 631.5 / 559.7 ms |
+| `document.pdf` | 7.5 KB | 3.8 KB | 3.8 KB | 3.8 KB | -49.3% | 0.30 / 0.27 / 0.17 ms |
+| `demo.svg` | 217.0 KB | 119.5 KB | 119.3 KB | 119.3 KB | -45.0% | 93.9 / 179.8 / 194.9 ms |
+

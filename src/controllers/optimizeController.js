@@ -43,6 +43,23 @@ const ARCHIVE_MIMES = ['application/zip', 'application/x-zip-compressed'];
 const FONT_MIMES = ['font/ttf', 'font/otf', 'font/woff', 'font/woff2', 'application/font-woff', 'application/font-sfnt'];
 const PDF_MIMES = ['application/pdf'];
 
+const ALLOWED_OPTION_KEYS = [
+  'method',
+  'width',
+  'height',
+  'fps',
+  'fit',
+  'gravity',
+  'cropStrategy',
+  'faststart',
+  'keepMetadata',
+  'keepFormat',
+  'targetFormat',
+  'targetSSIM',
+  'normalizeAudio',
+  'loudnorm',
+];
+
 const EXT_TO_MIME = {
   '.ts': 'application/typescript',
   '.jsx': 'text/jsx',
@@ -69,6 +86,22 @@ const EXT_TO_MIME = {
   '.gif': 'image/gif',
 };
 
+function pickAllowedOptions(query, body) {
+  const picked = {};
+  for (const key of ALLOWED_OPTION_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined) {
+      picked[key] = body[key];
+    } else if (Object.prototype.hasOwnProperty.call(query, key) && query[key] !== undefined) {
+      picked[key] = query[key];
+    }
+  }
+  return picked;
+}
+
+function sanitizeHeaderValue(value) {
+  return String(value ?? '').replace(/[\r\n\x00-\x1f\x7f]/g, '');
+}
+
 async function optimizeFile(req, res, next) {
   const startTime = Date.now();
   try {
@@ -76,51 +109,61 @@ async function optimizeFile(req, res, next) {
       return res.status(400).json({ error: 'No file uploaded in the "file" field.' });
     }
 
+    const query = req.query && typeof req.query === 'object' ? req.query : {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+
     let mimeType = req.file.mimetype;
     const fileBuffer = req.file.buffer;
     const originalExt = path.extname(req.file.originalname || '').toLowerCase();
 
     // Fallback for generic mime types
     if (mimeType === 'application/octet-stream' || !mimeType) {
-      if (EXT_TO_MIME[originalExt]) {
+      if (Object.prototype.hasOwnProperty.call(EXT_TO_MIME, originalExt)) {
         mimeType = EXT_TO_MIME[originalExt];
       }
     }
 
-    // Apply Presets if requested
-    const presetName = req.query.preset || req.body.preset;
+    // Apply Presets if requested using allowlisted option keys only
+    const presetName = typeof query.preset === 'string' ? query.preset : typeof body.preset === 'string' ? body.preset : undefined;
     let method = 'quality';
-    if (req.body.method === 'extreme' || req.query.method === 'extreme') method = 'extreme';
-    if (req.body.method === 'balanced' || req.query.method === 'balanced') method = 'balanced';
+    if (body.method === 'extreme' || query.method === 'extreme') method = 'extreme';
+    if (body.method === 'balanced' || query.method === 'balanced') method = 'balanced';
 
     let resolvedOptions = { method };
     if (presetName) {
       const preset = getPreset(presetName);
       if (preset) {
-        resolvedOptions = resolveOptionsWithPreset(presetName, {
-          method: req.query.method || req.body.method || preset.method,
-          ...req.query,
-          ...req.body,
-        });
-        method = resolvedOptions.method || method;
+        const pickedOverrides = pickAllowedOptions(query, body);
+        if (!pickedOverrides.method) {
+          pickedOverrides.method = preset.method;
+        }
+        resolvedOptions = resolveOptionsWithPreset(presetName, pickedOverrides);
+        if (resolvedOptions.method === 'extreme' || resolvedOptions.method === 'balanced' || resolvedOptions.method === 'quality') {
+          method = resolvedOptions.method;
+        }
       }
     }
 
-    // Parse options
-    const width = req.query.width || req.body.width || resolvedOptions.width;
-    const height = req.query.height || req.body.height || resolvedOptions.height;
-    const fps = req.query.fps || req.body.fps || resolvedOptions.fps;
-    const fit = req.query.fit || req.body.fit || resolvedOptions.fit;
-    const gravity = req.query.gravity || req.body.gravity || req.query.cropStrategy || req.body.cropStrategy || resolvedOptions.cropStrategy;
-    const faststart = req.query.faststart === 'true' || req.body.faststart === 'true' || resolvedOptions.faststart;
-    const thumbnail = req.query.thumbnail === 'true' || req.body.thumbnail === 'true';
-    const keepMetadata = req.query.keepMetadata === 'true' || req.body.keepMetadata === 'true' || resolvedOptions.keepMetadata;
-    const keepFormat = req.query.keepFormat === 'true' || req.body.keepFormat === 'true' || resolvedOptions.keepFormat;
-    const perceptual = req.query.perceptual === 'true' || req.body.perceptual === 'true';
-    const targetSSIM = parseFloat(req.query.targetSSIM || req.body.targetSSIM || '0.96');
-    const responsive = req.query.responsive === 'true' || req.body.responsive === 'true';
-    const normalizeAudio = req.query.normalizeAudio === 'true' || req.body.normalizeAudio === 'true' || resolvedOptions.normalizeAudio;
-    let targetFormat = req.query.targetFormat || req.body.targetFormat || resolvedOptions.targetFormat;
+    // Parse options safely
+    const width = query.width ?? body.width ?? resolvedOptions.width;
+    const height = query.height ?? body.height ?? resolvedOptions.height;
+    const fps = query.fps ?? body.fps ?? resolvedOptions.fps;
+    const fit = query.fit ?? body.fit ?? resolvedOptions.fit;
+    const gravity = query.gravity ?? body.gravity ?? query.cropStrategy ?? body.cropStrategy ?? resolvedOptions.cropStrategy;
+    const faststart = query.faststart === 'true' || body.faststart === 'true' || Boolean(resolvedOptions.faststart);
+    const thumbnail = query.thumbnail === 'true' || body.thumbnail === 'true';
+    const keepMetadata = query.keepMetadata === 'true' || body.keepMetadata === 'true' || Boolean(resolvedOptions.keepMetadata);
+    const keepFormat = query.keepFormat === 'true' || body.keepFormat === 'true' || Boolean(resolvedOptions.keepFormat);
+    const perceptual = query.perceptual === 'true' || body.perceptual === 'true';
+    const rawSSIM = query.targetSSIM ?? body.targetSSIM ?? '0.96';
+    const parsedSSIM = parseFloat(rawSSIM);
+    if (!Number.isFinite(parsedSSIM) || parsedSSIM < 0 || parsedSSIM > 1) {
+      return res.status(400).json({ error: 'targetSSIM must be a number between 0 and 1.' });
+    }
+    const targetSSIM = parsedSSIM;
+    const responsive = query.responsive === 'true' || body.responsive === 'true';
+    const normalizeAudio = query.normalizeAudio === 'true' || body.normalizeAudio === 'true' || Boolean(resolvedOptions.normalizeAudio);
+    let targetFormat = query.targetFormat ?? body.targetFormat ?? resolvedOptions.targetFormat;
 
     // Content negotiation for images in extreme mode
     if (!targetFormat && req.accepts('image/avif') && method === 'extreme') {
@@ -153,7 +196,7 @@ async function optimizeFile(req, res, next) {
 
     // Responsive Matrix Generation
     if (responsive && IMAGE_MIMES.includes(mimeType)) {
-      const widthsParam = req.query.widths || req.body.widths;
+      const widthsParam = query.widths ?? body.widths;
       let customWidths;
       if (widthsParam) {
         if (Array.isArray(widthsParam) && widthsParam.length > 12) {
@@ -176,7 +219,7 @@ async function optimizeFile(req, res, next) {
         }
 
         customWidths = [...new Set(rawWidths.map((value) => Number(value)))];
-        if (customWidths.some((width) => width < 1 || width > 10000)) {
+        if (customWidths.some((w) => w < 1 || w > 10000)) {
           return res.status(400).json({ error: 'Responsive widths must be between 1 and 10000.' });
         }
       }
@@ -188,7 +231,7 @@ async function optimizeFile(req, res, next) {
         cropStrategy: gravity,
       });
 
-      const pictureHtml = generatePictureHtml(matrix, { alt: req.query.alt || req.body.alt });
+      const pictureHtml = generatePictureHtml(matrix, { alt: query.alt ?? body.alt });
       telemetry.record('image', fileBuffer.length, matrix.variants.reduce((acc, v) => acc + v.size, 0), Date.now() - startTime);
 
       return res.json({
@@ -297,6 +340,13 @@ async function optimizeFile(req, res, next) {
 
       telemetry.record('media', fileBuffer.length, fileBuffer.length, Date.now() - startTime);
 
+      // Destroy stream on early client disconnect so FFmpeg terminates cleanly
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          stream.destroy();
+        }
+      });
+
       stream.on('error', (err) => {
         if (!res.headersSent) {
           next(err);
@@ -348,12 +398,13 @@ function ESBUILD_EXTS_CHECK(ext) {
  */
 async function handleMangleTokens(req, res, next) {
   try {
-    const { html, css, js, options } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { html, css, js, options } = body;
     if (!html && !css && !js) {
       return res.status(400).json({ error: 'Provide at least one of "html", "css", or "js" in the request body.' });
     }
 
-    const result = mangleTokens({ html, css, js }, options);
+    const result = mangleTokens({ html, css, js }, options && typeof options === 'object' ? options : {});
     return res.json({
       html: result.html ? result.html.toString('utf8') : null,
       css: result.css ? result.css.toString('utf8') : null,
@@ -371,14 +422,15 @@ async function handleMangleTokens(req, res, next) {
  */
 async function handleSvgSprites(req, res, next) {
   try {
-    const { items, options } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { items, options } = body;
     if (!items || (Array.isArray(items) && items.length === 0)) {
       return res.status(400).json({ error: 'Provide an array or map of SVG items in the "items" field.' });
     }
 
-    const result = await packSvgSprites(items, options);
+    const result = await packSvgSprites(items, options && typeof options === 'object' ? options : {});
     res.setHeader('Content-Type', result.outMime);
-    res.setHeader('X-Condense-Symbols', result.symbolIds.join(', '));
+    res.setHeader('X-Condense-Symbols', sanitizeHeaderValue(result.symbolIds.join(', ')));
     return res.send(result.buffer);
   } catch (error) {
     next(error);

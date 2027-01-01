@@ -19,8 +19,14 @@ function readLEB128(buf, offset) {
   let byte;
 
   do {
+    if (offset + bytesRead >= buf.length) {
+      throw new Error('Unexpected end of WebAssembly binary while reading LEB128 integer');
+    }
+    if (bytesRead >= 5) {
+      throw new Error('Invalid WebAssembly binary: LEB128 integer exceeds 32-bit unsigned range');
+    }
     byte = buf[offset + bytesRead];
-    value |= (byte & 0x7f) << shift;
+    value = (value | ((byte & 0x7f) << shift)) >>> 0;
     shift += 7;
     bytesRead++;
   } while (byte & 0x80);
@@ -30,15 +36,16 @@ function readLEB128(buf, offset) {
 
 function encodeLEB128(value) {
   const bytes = [];
+  let v = value >>> 0;
 
   do {
-    let byte = value & 0x7f;
-    value >>>= 7;
-    if (value !== 0) {
+    let byte = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) {
       byte |= 0x80;
     }
     bytes.push(byte);
-  } while (value !== 0);
+  } while (v !== 0);
 
   return Buffer.from(bytes);
 }
@@ -72,8 +79,8 @@ function shouldStripCustomSection(sectionName, method) {
  */
 function optimizeWasm(buffer, method = 'quality') {
   try {
-    if (buffer.length < 4 || !buffer.subarray(0, 4).equals(WASM_MAGIC)) {
-      throw new Error('Invalid WebAssembly binary: missing magic bytes');
+    if (!Buffer.isBuffer(buffer) || buffer.length < 8 || !buffer.subarray(0, 4).equals(WASM_MAGIC)) {
+      throw new Error('Invalid WebAssembly binary: missing magic bytes or truncated header');
     }
 
     const originalSize = buffer.length;
@@ -89,12 +96,19 @@ function optimizeWasm(buffer, method = 'quality') {
       const { value: sectionSize, bytesRead } = readLEB128(buffer, offset);
       offset += bytesRead;
 
+      if (sectionSize > buffer.length - offset) {
+        throw new Error('Invalid WebAssembly binary: section extends past end of buffer');
+      }
+
       const payload = buffer.subarray(offset, offset + sectionSize);
       offset += sectionSize;
 
       if (sectionId === 0) {
         // Custom section — inspect section name to decide whether to strip
         const { value: nameLen, bytesRead: nameLenBytes } = readLEB128(payload, 0);
+        if (nameLen > payload.length - nameLenBytes) {
+          throw new Error('Invalid WebAssembly binary: custom section name exceeds section size');
+        }
         const sectionName = payload
           .subarray(nameLenBytes, nameLenBytes + nameLen)
           .toString('utf-8');

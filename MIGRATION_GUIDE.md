@@ -6,12 +6,30 @@ This guide summarizes the changes developers should expect when upgrading Conden
 
 Before planning a migration, use the latest supported release. According to [SECURITY.md](./SECURITY.md), the recommended target for upgrades is the latest stable release. View [SECURITY.md](./SECURITY.md) for more info.
 
+## Upgrading from 1.0.6 to 1.0.7
+
+No breaking changes were made to public SDK function signatures or CLI commands, and existing `data-condense-ignore` / `/* condense-ignore */` directives continue to work. Review the items below if your workload relies on permissive inputs, large media streams, or custom error handling.
+
+### Engine & Dependency Changes
+- **HTML & CSS engines replaced**: Removed `html-minifier-terser` due to unpatched upstream advisories. HTML now uses `@minify-html/node` (`minify_js: false`, `minify_css: false`) with `esbuild` for inline `<script>` blocks, and CSS/inline `<style>` blocks now use `lightningcss` (keeping `clean-css` as a fallback for LESS/SCSS).
+- **SVG security**: `svgo` `v4.1.0` now runs with `removeScripts` enabled across SVG optimization and spritesheet packing, backed by `overrides` for `css-select`, `css-what`, and `domutils`.
+- **Ethics & privacy docs**: Added [ETHICS.md](./ETHICS.md) documenting local-only in-memory telemetry and heuristic ROI/CO₂ estimates.
+
+### Stricter Limits & Behavioral Changes
+- **Media (FFmpeg)**: Restricted with `-protocol_whitelist pipe,fd`, a 30s default timeout (120s max), capped `stderr` draining, and strict numeric validation for video `width`/`height` (`1..16384` integers) and `fps` (`>0..240`).
+- **Archives (ZIP)**: Rejects unsafe entry paths (`..`, null bytes, absolute paths, prototype keys) and enforces bounds of `10,000` entries and `256 MB` uncompressed (verified against actual decompressed byte counts).
+- **PDF & Binary Parsers**: Enforces `16 MB` per-stream / `64 MB` total `zlib.inflateSync` limits in `optimizePdf`, plus strict bounds validation on SFNT font directories and WebAssembly LEB128/section lengths.
+- **Images**: `generateResponsiveMatrix` deduplicates and caps widths to at most 12 integers in `1..10000`. `optimizePerceptualImage` restricts `targetFormat` to `webp`, `avif`, `jpeg`, `jpg`, or `png` and enforces a 40 MP ceiling. `generatePictureHtml` now HTML-escapes dynamic attribute values.
+- **Pipeline & Worker Pool**: `pipeline.stream()` caps buffered input at `50 MB` by default (`maxStreamBytes` option). `WorkerPool` caps queued tasks at `500`, rejects active tasks when a worker crashes, and cleans up pending work on `destroy()`.
+- **HTTP Server**: Disables `X-Powered-By`, sets `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, uses `extended: false` URL-encoded parsing, allowlists request option keys, sanitizes `X-Condense-Symbols` headers, and hides raw `5xx` error details outside development.
+- **CLI**: Skips symlinks with cycle tracking, confines outputs inside `-o` (`outputDir`), rejects invalid flag values, sets `process.exitCode = 1` on failures, and handles `SIGINT`/`SIGTERM` shutdown.
+
 ## Upgrading from 0.3.x to 1.0.x
 
 ### Key Highlights
 - **100% Backward-Compatible SDK**: All existing function signatures (`optimizeImage`, `optimizeText`, `optimizeMediaStream`, `optimizeEsbuild`, `optimizeWasm`, `condenseApp`) continue to work seamlessly.
 - **New Fluent Pipeline API**: You can now chain optimization steps with `createPipeline()`.
-- **Perceptual Compression (`optimizePerceptualImage`)**: You can now target specific SSIM quality levels (e.g. `ssim: 0.95`).
+- **Perceptual Compression (`optimizePerceptualImage`)**: You can now target specific SSIM quality levels (e.g. `targetSSIM: 0.95`).
 - **New Binary Processors**: Added native in-memory optimizers for ZIP archives (`optimizeZip`), SVG Spritesheets (`packSvgSprites`), Fonts (`optimizeFont`), and PDFs (`optimizePdf`).
 - **Multi-Threaded Worker Pool**: Use `WorkerPool` or `getWorkerPool()` for CPU-intensive background batch processing across worker threads.
 
@@ -22,11 +40,11 @@ Before planning a migration, use the latest supported release. According to [SEC
 const { optimizeImage } = require('@studioframes/condense');
 const { buffer } = await optimizeImage(rawImage, 'image/jpeg', 'balanced');
 
-// In v1.0.0 (Fluent Pipeline with Presets):
+// In v1.0.x (Fluent Pipeline with Presets):
 const { createPipeline } = require('@studioframes/condense');
-const resultBuffer = await createPipeline(rawImage, 'image/jpeg')
+const { buffer: resultBuffer, outMime, stats } = await createPipeline()
   .preset('web-hero')
-  .toBuffer();
+  .process(rawImage, 'image/jpeg');
 ```
 
 ### Example: Upgrading Image Optimization with Perceptual SSIM Tuning
@@ -34,11 +52,11 @@ const resultBuffer = await createPipeline(rawImage, 'image/jpeg')
 ```javascript
 const { optimizePerceptualImage } = require('@studioframes/condense');
 
-const { buffer, ssim, finalQuality } = await optimizePerceptualImage(rawImage, 'image/jpeg', {
-  targetSsim: 0.95,
-  format: 'webp',
+const { buffer, quality, ssim } = await optimizePerceptualImage(rawImage, 'image/jpeg', {
+  targetSSIM: 0.95,
+  targetFormat: 'webp',
 });
-console.log(`Optimized to WebP at quality ${finalQuality} with SSIM ${ssim}`);
+console.log(`Optimized to WebP at quality ${quality} with SSIM ${ssim}`);
 ```
 
 ## 0.2.x to 0.3.x

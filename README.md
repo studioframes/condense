@@ -134,33 +134,37 @@ More over, Condense is/has:
 Zero temporary disk writes by default. Condense processes files entirely using Buffers and Streams, returning optimized data ready to transmit in HTTP responses or save directly to object storage.
 
 ### Fluent Pipeline API
-Chain complex multi-step transformations with an intuitive builder interface:
+Chain multi-step transformations with an intuitive builder interface:
 
 ```javascript
 const { createPipeline } = require('@studioframes/condense');
 
-const resultBuffer = await createPipeline(rawBuffer, 'image/jpeg')
+const { buffer: resultBuffer, outMime, stats } = await createPipeline()
   .preset('web-hero')
-  .toBuffer();
+  .process(rawBuffer, 'image/jpeg');
 ```
 
-### Perceptual Image Compression (SSIM / PSNR)
-Binary search optimizer targeting mathematically verifiable structural similarity (SSIM) and peak signal-to-noise ratio (PSNR) to maximize byte savings while preserving visual fidelity:
+### Perceptual Image Compression (SSIM)
+Binary search optimizer targeting structural similarity (SSIM) to maximize byte savings while preserving visual fidelity:
 
 ```javascript
 const { optimizePerceptualImage } = require('@studioframes/condense');
 
-const { buffer, ssim, finalQuality } = await optimizePerceptualImage(buffer, 'image/jpeg', {
-  targetSsim: 0.95,
-  format: 'webp',
-});
+const { buffer, outMime, quality, ssim, savingsPercent } = await optimizePerceptualImage(
+  rawBuffer,
+  'image/jpeg',
+  {
+    targetSSIM: 0.95,
+    targetFormat: 'webp',
+  }
+);
 ```
 
 ### Enterprise Binary & Archive Optimization
-- **ZIP Archives (`optimizeZip`)**: In-memory recursive decompression, multi-format asset optimization, and maximum DEFLATE repacking.
-- **SVG Spritesheet Packer (`packSvgSprites`)**: Consolidates separate SVG icons into a unified `<symbol>` sheet.
-- **Font Table Stripper (`optimizeFont`)**: Drops redundant metadata tables (`DSIG`, `hdmx`, `LTSH`, `PCLT`) from TTF/OTF/WOFF binaries.
-- **PDF Compression (`optimizePdf`)**: In-memory comment stripping and stream minification.
+- **ZIP Archives (`optimizeZip`)**: In-memory recursive decompression, multi-format asset optimization, and DEFLATE repacking with strict entry and uncompressed-size limits.
+- **SVG Spritesheet Packer (`packSvgSprites`)**: Consolidates separate SVG icons into a unified, script-sanitized `<symbol>` sheet (`svgo` v4).
+- **Font Table Stripper (`optimizeFont`)**: Drops redundant metadata tables (`DSIG`, `VDMX`, `LTSH`, `hdmx`, `PCLT`, `meta`, `feat`) from TTF/OTF binaries with full bounds checks.
+- **PDF Optimizer (`optimizePdf`)**: Strips comments outside binary stream payloads and XMP metadata packets while safely scanning FlateDecode streams within decompression limits.
 
 ### Cross-Document Token Mangling
 Coordinately shorten CSS class names and element IDs across interconnected HTML, CSS, and JavaScript files (`mangleTokens`).
@@ -243,13 +247,10 @@ Optimize assets at build time with the CLI. Batch processing with beautiful TUI.
 ```bash
 # Batch optimize entire directories
 npx @studioframes/condense optimize ./src/assets -o ./dist --method balanced
-
-# Watch mode for development
-npx @studioframes/condense optimize ./src -o ./dist --watch
 ```
 
 ### Media Platforms
-Real-time image/video resizing and compression for multiple screen sizes and devices. Generate thumbnails, create responsive image sets, and optimize video for streaming. Essential for YouTube-like platforms and content CDNs.
+Real-time image/video resizing and compression for multiple screen sizes and devices. Generate thumbnails, create responsive image sets, and optimize video for streaming.
 
 ```javascript
 // Example: Generate responsive image set
@@ -259,19 +260,8 @@ const variants = await Promise.all(sizes.map(width =>
 ));
 ```
 
-### Edge Runtimes
-Cloudflare Workers, Vercel Edge Functions, and similar edge computing platforms. Lightweight, stateless optimization at the edge for ultra-low latency. Process and serve optimized content from locations nearest to users.
-
-```javascript
-// Example: Cloudflare Worker
-export default {
-  async fetch(request) {
-    const image = await request.arrayBuffer();
-    const { buffer: optimized } = await optimizeImage(image, 'image/png', 'extreme');
-    return new Response(optimized, { headers: { 'Content-Type': 'image/webp' } });
-  }
-};
-```
+### Runtime Support Note
+Condense requires a Node.js-compatible runtime (Node.js ≥ 20.9.0) with native module support for `sharp`, `@minify-html/node`, `lightningcss`, `esbuild`, and `ffmpeg-static`. It is **not** intended for restricted isolate runtimes (such as Cloudflare Workers or Vercel Edge Functions) that disallow native binaries or child processes.
 
 ## Usage
 
@@ -301,11 +291,10 @@ Condense can run as a standalone CLI tool, a server, be mounted as Express middl
 ### Environment Variables
 
 ```bash
-CONDENSE_MODE=balanced           # quality, balanced, or extreme
-CONDENSE_CACHE=true              # Enable LRU cache
-CONDENSE_CACHE_SIZE=100          # Cache entries
-CONDENSE_MAX_SIZE=104857600      # Max file size (100MB default)
-CONDENSE_TIMEOUT=30000           # Timeout in ms
+PORT=3000                        # HTTP server port
+CONDENSE_CACHE=true              # Enable optional in-memory LRU cache (default: false)
+CONDENSE_CACHE_MAX_ENTRIES=500   # Max cached entries (default: 500)
+CONDENSE_CACHE_MAX_SIZE=52428800 # Max cached bytes (default: 50MB)
 ```
 
 ### Examples
@@ -357,28 +346,28 @@ const {
 } = require('@studioframes/condense');
 
 // 1. Fluent Chainable Pipeline
-const condensedBuffer = await createPipeline(rawImageBuffer, 'image/jpeg')
+const { buffer: condensedBuffer } = await createPipeline()
   .preset('web-hero')
-  .toBuffer();
+  .process(rawImageBuffer, 'image/jpeg');
 
 // 2. Perceptual Image Optimizer (Binary-search SSIM)
-const { buffer: webpBuf, ssim, finalQuality } = await optimizePerceptualImage(
+const { buffer: webpBuf, ssim, quality } = await optimizePerceptualImage(
   rawImageBuffer,
   'image/jpeg',
-  { targetSsim: 0.95, format: 'webp' }
+  { targetSSIM: 0.95, targetFormat: 'webp' }
 );
 
-// 3. In-Memory SVG Spritesheet Packing
-const spritesheet = packSvgSprites([
+// 3. In-Memory SVG Spritesheet Packing (async)
+const spritesheet = await packSvgSprites([
   { id: 'icon-home', content: '<svg viewBox="0 0 24 24"><path d="..."/></svg>' },
   { id: 'icon-user', content: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/></svg>' }
 ]);
 
 // 4. In-Memory Recursive ZIP Archive Optimizer
-const { buffer: zipBuf, processedFiles } = await optimizeZip(rawZipBuffer, { method: 'extreme' });
+const { buffer: zipBuf, stats: zipStats } = await optimizeZip(rawZipBuffer, { method: 'extreme' });
 
 // 5. SFNT / WOFF Font Table Stripper
-const { buffer: fontBuf, droppedTables } = await optimizeFont(rawFontBuffer, 'font/ttf');
+const { buffer: fontBuf, stats: fontStats } = optimizeFont(rawFontBuffer);
 
 // 6. Direct Buffer / Stream Optimization
 const { buffer: imgBuffer } = await optimizeImage(rawImageBuffer, 'image/png', 'balanced');
@@ -414,44 +403,52 @@ Short explanation: uploads are received into memory (Buffers or Streams), proces
 
 ## Benchmarks
 
-Below are the benchmark results of processing our sample suite through the `Condense` pipeline using the `quality`, `balanced` and `extreme` methods on demo files (Node.js v24, 2-core CPU). See [`demo`](https://github.com/studioframes/Condense/tree/main/demo) directory to learn more.
+Below are the benchmark results of processing our 25-file sample suite through Condense using the `quality`, `balanced`, and `extreme` methods (Node.js v22.24.0, 4-core x64 CPU, after the `@minify-html/node`, `lightningcss`, and `svgo` v4 migration). See the [`demo`](./demo/README.md) directory for generated outputs, methodology, and notes.
 
-| File Name       | Original | Quality | Balanced | Extreme | Max Reduction | Time (Q/B/E) |
-| --------------- | --------- | -------- | --------- | --------- | ------------- | ------------ |
-| `demo.png`      | 115.3 KB  | 98.9 KB  | 30.2 KB   | 26.7 KB   | -76.8%        | 35/95/122ms |
-| `app.js`        | 5.0 KB    | 1.8 KB   | 1.8 KB    | 1.4 KB    | -72.5%        | 27/4/5ms |
-| `component.tsx` | 2.6 KB    | 1.8 KB   | 1.1 KB    | 1.0 KB    | -61.0%        | — |
-| `service.ts`    | 2.2 KB    | 1.5 KB   | 1.0 KB    | 0.9 KB    | -58.0%        | — |
-| `view.jsx`      | 2.3 KB    | 1.8 KB   | 1.2 KB    | 1.1 KB    | -52.2%        | — |
-| `demo.svg`      | 217.0 KB  | 119.5 KB | 119.3 KB  | 119.3 KB  | -45.0%        | — |
-| `styles.css`    | 1.0 KB    | 0.7 KB   | 0.6 KB    | 0.6 KB    | -36.4%        | 22/11/3ms |
-| `index.html`    | 2.4 KB    | 1.6 KB   | 1.6 KB    | 1.5 KB    | -35.9%        | 48/7/8ms |
-| `config.yml`    | 0.9 KB    | 0.7 KB   | 0.7 KB    | 0.6 KB    | -30.0%        | — |
-| `data.json`     | 0.5 KB    | 0.4 KB   | 0.4 KB    | 0.4 KB    | -25.7%        | <1ms |
-| `demo.mp4`      | 30.8 KB   | 31.6 KB  | 29.4 KB   | 25.8 KB   | -16.4%        | — |
+| File Name | Original | Quality | Balanced | Extreme | Max Reduction | Time (Q / B / E) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `module.wasm` | 2.6 KB | 1.4 KB | 694 B | 41 B | -98.5% | 0.16 / 0.03 / 0.02 ms |
+| `tone.wav` (→ `.mp3`) | 344.6 KB | 31.9 KB | 23.9 KB | 16.0 KB | -95.4% | 79.6 / 80.6 / 66.8 ms |
+| `font.ttf` | 4.6 KB | 276 B | 276 B | 276 B | -94.1% | 0.16 / 0.03 / 0.03 ms |
+| `banner.avif` | 114.2 KB | 70.1 KB | 38.8 KB | 12.6 KB | -89.0% | 4.8 / 4.7 / 10.7 s |
+| `photo.jpg` (E → `.webp`) | 176.8 KB | 55.4 KB | 34.0 KB | 20.9 KB | -88.2% | 95.9 / 85.6 / 332.0 ms |
+| `graphic.webp` | 112.2 KB | 37.1 KB | 26.0 KB | 21.3 KB | -81.0% | 130.4 / 137.8 / 364.2 ms |
+| `demo.png` | 115.3 KB | 98.9 KB | 30.2 KB | 26.7 KB | -76.8% | 36.2 / 161.1 / 186.2 ms |
+| `styles.scss` | 1.3 KB | 347 B | 319 B | 319 B | -76.2% | 1.31 / 1.81 / 1.91 ms |
+| `anim.gif` (→ `.webp`) | 37.8 KB | 16.2 KB | 12.5 KB | 9.7 KB | -74.2% | 77.8 / 52.0 / 403.1 ms |
+| `app.js` | 5.0 KB | 1.8 KB | 1.8 KB | 1.4 KB | -72.5% | 10.7 / 19.2 / 21.9 ms |
+| `audio.mp3` | 48.4 KB | 32.3 KB | 24.2 KB | 16.2 KB | -66.6% | 63.9 / 51.1 / 35.7 ms |
+| `bundle.zip` | 212.3 KB | 132.6 KB | 75.6 KB | 71.9 KB | -66.1% | 576.9 / 631.5 / 559.7 ms |
+| `styles.less` | 1.3 KB | 550 B | 447 B | 447 B | -65.8% | 2.00 / 2.80 / 2.47 ms |
+| `component.tsx` | 2.6 KB | 1.8 KB | 1.1 KB | 1.0 KB | -61.0% | 2.35 / 1.93 / 1.66 ms |
+| `service.ts` | 2.2 KB | 1.5 KB | 1.0 KB | 943 B | -58.0% | 1.78 / 1.19 / 1.33 ms |
+| `view.jsx` | 2.3 KB | 1.8 KB | 1.2 KB | 1.1 KB | -52.2% | 1.18 / 1.30 / 2.19 ms |
+| `document.pdf` | 7.5 KB | 3.8 KB | 3.8 KB | 3.8 KB | -49.3% | 0.30 / 0.27 / 0.17 ms |
+| `schema.graphql` | 927 B | 534 B | 534 B | 508 B | -45.2% | 0.02 / 0.01 / 0.02 ms |
+| `demo.svg` | 217.0 KB | 119.5 KB | 119.3 KB | 119.3 KB | -45.0% | 93.9 / 179.8 / 194.9 ms |
+| `index.html` | 2.4 KB | 1.6 KB | 1.6 KB | 1.5 KB | -36.8% | 1.72 / 2.13 / 1.76 ms |
+| `styles.css` | 1020 B | 647 B | 647 B | 647 B | -36.6% | 0.08 / 0.07 / 0.13 ms |
+| `config.yml` | 882 B | 715 B | 715 B | 617 B | -30.0% | 1.03 / 0.72 / 0.81 ms |
+| `data.json` | 490 B | 364 B | 364 B | 364 B | -25.7% | 0.01 / 0.01 / 0.01 ms |
+| `data.xml` | 1.2 KB | 1005 B | 1005 B | 1005 B | -16.8% | 0.01 / 0.01 / 0.02 ms |
+| `demo.mp4` | 30.9 KB | 31.7 KB | 35.9 KB | 25.9 KB | -16.2% | 581.0 / 820.9 / 463.9 ms |
 
-### Performance vs Competitors
-
-| Task | Condense | ImageMin | Sharp | Terser | FFmpeg |
-|------|----------|----------|-------|--------|--------|
-| PNG (115 KB) | **94ms** | 300ms | 180ms | — | 1000ms |
-| JS (5 KB) | **4ms** | — | — | 75ms | — |
-| HTML (2.4 KB) | **7ms** | — | — | 100ms | — |
+> Synthetic binary/media fixtures (`module.wasm`, `font.ttf`, `document.pdf`, `tone.wav`, `audio.mp3`, `anim.gif`, `photo.jpg`, `graphic.webp`, `banner.avif`, `bundle.zip`) are reproducible samples; real-world savings depend on input entropy and hardware.
 
 ## Documentation
 
-The documentation set has been expanded and is now organized for both new users and contributors. The complete documentation is available on the [Condense Website](https://condense.js.org/docs)—which is rendered directly from the markdown files in this repository.
+The documentation set is organized for both new users and contributors. Browse the docs hub in [docs/README.md](./docs/README.md).
 
-If you prefer to browse the source files directly here on GitHub, you can start with the docs hub in [docs/README.md](./docs/README.md).
+## Ethics, Privacy & Security
 
-## Code of Conduct
-
-We expect all project participants to adhere to our newly established, repository-specific code of conduct. Please read [the full text](https://github.com/studioframes/Condense/blob/main/CODE_OF_CONDUCT.md) so that you can understand what actions will and will not be tolerated.
+- Telemetry is strictly local and in-memory with zero external reporting; ROI and CO₂ figures are heuristic estimates. See [ETHICS.md](./ETHICS.md).
+- Report security issues privately—never in public issues. See [SECURITY.md](./SECURITY.md).
+- Report community conduct concerns privately. See [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
 
 ## Contributing to Condense
 
-We welcome contributions from everyone. Read our [contributing guide](https://github.com/studioframes/Condense/blob/main/CONTRIBUTING.md) to learn about our development process, how to propose bugfixes and improvements, and how to build and test your changes to Condense.
+We welcome contributions from everyone. Read our [contributing guide](./CONTRIBUTING.md) to learn about our development process, how to propose bugfixes and improvements, and how to test your changes to Condense.
 
 ## License
 
-This project is managed by Studio Frames and is licensed under the Apache License 2.0. See [LICENSE](https://github.com/studioframes/Condense/blob/main/LICENSE) for the full text.
+This project is managed by Studio Frames and is licensed under the Apache License 2.0. See [LICENSE](./LICENSE) for the full text.

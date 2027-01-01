@@ -46,3 +46,6 @@ Condense provides specialized optimization pipelines for:
 - `bin/cli.js`: Standalone CLI for single-file, batch directory, and server execution.
 - `src/app.js`: Stateless HTTP Express application.
 
+## Benchmarks
+
+For up-to-date measurements across 25 supported asset types (images, code, preprocessors, structured data, audio/video, WebAssembly, ZIP archives, fonts, and PDFs), see [`demo/README.md`](../demo/README.md) or the summary table in [`README.md`](../README.md#benchmarks).

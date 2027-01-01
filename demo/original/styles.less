@@ -1,0 +1,50 @@
+// =========================================================================
+// ENTERPRISE LESS VARIABLES, MIXINS & THEME DEFINITIONS
+// =========================================================================
+
+@primary-accent-color: #0284c7;
+@surface-dark-background: #0f172a;
+@surface-card-background: #1e293b;
+@border-radius-standard: 8px;
+
+.flex-center-layout() {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Primary Application Shell Component */
+.dashboard-shell-container {
+  width: 100%;
+  min-height: 100vh;
+  background-color: @surface-dark-background;
+  padding: 24px 24px 24px 24px;
+  margin: 0px 0px 0px 0px;
+
+  .dashboard-header-bar {
+    .flex-center-layout();
+    background-color: @surface-card-background;
+    border-radius: @border-radius-standard;
+    padding: 16px 24px 16px 24px;
+
+    .header-action-button {
+      color: #ffffff;
+      background-color: @primary-accent-color;
+      border: 1px solid #0369a1;
+      border-radius: 6px;
+      padding: 8px 16px 8px 16px;
+      transition: background-color 200ms ease-in-out;
+
+      &:hover {
+        background-color: #0369a1;
+        text-decoration: underline;
+      }
+
+      span.button-label-text {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+    }
+  }
+}

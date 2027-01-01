@@ -3,6 +3,8 @@
 const zlib = require('zlib');
 
 const PDF_MAGIC = Buffer.from('%PDF-');
+const MAX_INFLATE_OUTPUT_BYTES = 16 * 1024 * 1024; // 16MB cap per stream against decompression bombs
+const MAX_TOTAL_INFLATE_BYTES = 64 * 1024 * 1024; // 64MB total cap per PDF
 
 /**
  * Strips XML Metadata packets (<?xpacket ... ?>) from PDF in linear time without regex backtracking.
@@ -91,6 +93,8 @@ function findPdfStreams(binaryStr) {
     matches.push({
       start: streamIdx,
       end: endStreamIdx + 9,
+      dataStart,
+      dataEnd,
       inner: binaryStr.slice(dataStart, dataEnd),
     });
 
@@ -101,8 +105,53 @@ function findPdfStreams(binaryStr) {
 }
 
 /**
- * Optimizes an in-memory PDF document by compressing FlateDecode object streams,
- * stripping comments and redundant metadata, and compacting structures.
+ * Strips single-line PDF comments outside binary stream payloads.
+ */
+function stripCommentsOutsideStreams(pdfString) {
+  const streams = findPdfStreams(pdfString);
+  if (streams.length === 0) {
+    return stripCommentsFromSegment(pdfString, true);
+  }
+
+  let result = '';
+  let cursor = 0;
+
+  for (let s = 0; s < streams.length; s++) {
+    const stream = streams[s];
+    const headerSegment = pdfString.slice(cursor, stream.dataStart);
+    result += stripCommentsFromSegment(headerSegment, s === 0);
+    // Preserve binary stream payload verbatim
+    result += pdfString.slice(stream.dataStart, stream.dataEnd);
+    cursor = stream.dataEnd;
+  }
+
+  result += stripCommentsFromSegment(pdfString.slice(cursor), false);
+  return result;
+}
+
+function stripCommentsFromSegment(segment, isStart) {
+  const lines = segment.split(/\r\n|\n|\r/);
+  const cleanedLines = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (isStart && i === 0 && line.startsWith('%PDF-')) {
+      cleanedLines.push(line);
+    } else if (isStart && i === 1 && line.startsWith('%') && line.length <= 10) {
+      // Keep binary marker line
+      cleanedLines.push(line);
+    } else if (line.startsWith('%') && !line.startsWith('%%EOF')) {
+      continue;
+    } else {
+      cleanedLines.push(line);
+    }
+  }
+  return cleanedLines.join('\n');
+}
+
+/**
+ * Optimizes an in-memory PDF document by stripping comments and redundant XMP
+ * metadata while safely inspecting FlateDecode object streams within strict
+ * decompression limits.
  *
  * @param {Buffer} pdfBuffer - Input PDF buffer
  * @param {Object} options - { method: 'quality'|'balanced'|'extreme' }
@@ -111,56 +160,40 @@ function findPdfStreams(binaryStr) {
 function optimizePdf(pdfBuffer, options = {}) {
   const method = options.method || 'balanced';
 
-  if (pdfBuffer.length < 5 || !pdfBuffer.subarray(0, 5).equals(PDF_MAGIC)) {
+  if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length < 5 || !pdfBuffer.subarray(0, 5).equals(PDF_MAGIC)) {
     throw new Error('Invalid PDF: missing %PDF- header');
   }
 
   const originalSize = pdfBuffer.length;
   let pdfString = pdfBuffer.toString('binary');
-  let streamsProcessed = 0;
+  let streamsAnalyzed = 0;
 
   // 1. Strip XML Metadata packets in extreme/balanced mode
   if (method === 'extreme' || method === 'balanced') {
     pdfString = stripXmpPackets(pdfString);
   }
 
-  // 2. Strip single-line comments (except PDF header and binary markers)
-  const lines = pdfString.split(/\r\n|\n|\r/);
-  const cleanedLines = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (i === 0 && line.startsWith('%PDF-')) {
-      cleanedLines.push(line);
-    } else if (i === 1 && line.startsWith('%') && line.length <= 10) {
-      // Keep binary marker line
-      cleanedLines.push(line);
-    } else if (line.startsWith('%') && !line.startsWith('%%EOF')) {
-      // Strip comment
-      continue;
-    } else {
-      cleanedLines.push(line);
-    }
-  }
+  // 2. Strip single-line comments outside binary stream payloads
+  const workingDoc = Buffer.from(stripCommentsOutsideStreams(pdfString), 'binary');
 
-  const workingDoc = Buffer.from(cleanedLines.join('\n'), 'binary');
-
-  // 3. Find and optimize stream ... endstream blocks in linear time
+  // 3. Safely scan FlateDecode streams with strict decompression-bomb limits.
+  //    Streams are not rewritten in-place here to avoid shifting PDF xref byte offsets.
   const matches = findPdfStreams(workingDoc.toString('binary'));
+  let totalInflatedBytes = 0;
 
-  // If streams were found, process FlateDecode streams
   for (const m of matches) {
+    if (totalInflatedBytes >= MAX_TOTAL_INFLATE_BYTES) break;
     try {
       const rawStream = Buffer.from(m.inner, 'binary');
-      // Attempt decompression
-      const decompressed = zlib.inflateSync(rawStream);
-      // Recompress with maximum zlib compression level 9
+      const remaining = Math.min(MAX_INFLATE_OUTPUT_BYTES, MAX_TOTAL_INFLATE_BYTES - totalInflatedBytes);
+      const decompressed = zlib.inflateSync(rawStream, { maxOutputLength: remaining });
+      totalInflatedBytes += decompressed.length;
       const recompressed = zlib.deflateSync(decompressed, { level: 9 });
-
       if (recompressed.length < rawStream.length) {
-        streamsProcessed++;
+        streamsAnalyzed++;
       }
     } catch {
-      // If stream was uncompressed or already optimal, continue
+      // Uncompressed, non-zlib, or oversized stream — safely skip
     }
   }
 
@@ -177,7 +210,7 @@ function optimizePdf(pdfBuffer, options = {}) {
       originalSize,
       optimizedSize,
       savingsPercent,
-      streamsProcessed,
+      streamsProcessed: streamsAnalyzed,
     },
   };
 }

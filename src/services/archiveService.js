@@ -33,6 +33,7 @@ const EXT_TO_MIME = {
 };
 
 const ESBUILD_EXTS = new Set(['.ts', '.jsx', '.tsx']);
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 const ZIP_LIMITS = {
   maxEntries: 10000,
@@ -51,6 +52,14 @@ function clampLimit(value, maximum) {
   return Math.min(Math.floor(value), maximum);
 }
 
+function isSafeArchiveEntryPath(entryPath) {
+  if (typeof entryPath !== 'string' || entryPath.includes('\0')) return false;
+  if (UNSAFE_KEYS.has(entryPath)) return false;
+  if (path.posix.isAbsolute(entryPath) || path.win32.isAbsolute(entryPath)) return false;
+  const segments = entryPath.split(/[\\/]+/);
+  return !segments.some((seg) => seg === '..');
+}
+
 /**
  * Optimizes an in-memory ZIP archive recursively without temporary disk I/O.
  *
@@ -62,14 +71,14 @@ async function optimizeZip(zipBuffer, options = {}) {
   const method = options.method || 'balanced';
   const uint8Input = zipBuffer instanceof Uint8Array ? zipBuffer : new Uint8Array(zipBuffer);
 
-  // Decompress in-memory
+  // Decompress in-memory while enforcing limits on both headers AND actual output bytes
   const maxEntries = clampLimit(options.maxEntries, ZIP_LIMITS.maxEntries);
   const maxUncompressedBytes = clampLimit(
     options.maxUncompressedBytes,
     ZIP_LIMITS.maxUncompressedBytes
   );
   let entryCount = 0;
-  let uncompressedBytes = 0;
+  let declaredBytes = 0;
 
   const unzipped = fflate.unzipSync(uint8Input, {
     filter(file) {
@@ -78,8 +87,12 @@ async function optimizeZip(zipBuffer, options = {}) {
         throw createZipLimitError(`ZIP archive exceeds the maximum of ${maxEntries} entries.`);
       }
 
-      uncompressedBytes += file.originalSize;
-      if (uncompressedBytes > maxUncompressedBytes) {
+      if (!isSafeArchiveEntryPath(file.name)) {
+        throw createZipLimitError(`ZIP archive contains an unsafe entry path: ${file.name}`);
+      }
+
+      declaredBytes += Number.isFinite(file.originalSize) ? Math.max(0, file.originalSize) : 0;
+      if (declaredBytes > maxUncompressedBytes) {
         throw createZipLimitError(
           `ZIP archive exceeds the maximum uncompressed size of ${maxUncompressedBytes} bytes.`
         );
@@ -89,7 +102,18 @@ async function optimizeZip(zipBuffer, options = {}) {
   });
 
   const fileNames = Object.keys(unzipped);
-  const optimizedFiles = {};
+  // Verify actual decompressed byte count in case archive headers under-report sizes
+  let actualUncompressedBytes = 0;
+  for (const name of fileNames) {
+    actualUncompressedBytes += unzipped[name].byteLength;
+    if (actualUncompressedBytes > maxUncompressedBytes) {
+      throw createZipLimitError(
+        `ZIP archive exceeds the maximum uncompressed size of ${maxUncompressedBytes} bytes.`
+      );
+    }
+  }
+
+  const optimizedFiles = Object.create(null);
   const details = [];
 
   const totalOriginalBytes = uint8Input.byteLength;
@@ -120,7 +144,15 @@ async function optimizeZip(zipBuffer, options = {}) {
         const res = await optimizeImage(fileBuffer, mime, method, { keepFormat: true });
         resultBuffer = res.buffer;
         wasProcessed = true;
-      } else if (mime && (mime.startsWith('text/') || mime === 'application/javascript' || mime === 'application/json' || mime === 'image/svg+xml' || mime === 'application/xml' || mime === 'application/graphql')) {
+      } else if (
+        mime &&
+        (mime.startsWith('text/') ||
+          mime === 'application/javascript' ||
+          mime === 'application/json' ||
+          mime === 'image/svg+xml' ||
+          mime === 'application/xml' ||
+          mime === 'application/graphql')
+      ) {
         const res = await optimizeText(fileBuffer, mime, method);
         resultBuffer = res.buffer;
         wasProcessed = true;
@@ -139,7 +171,7 @@ async function optimizeZip(zipBuffer, options = {}) {
       wasProcessed = false;
     }
 
-    // Only replace if optimized version is actually smaller or equal
+    // Only replace if optimized version is actually smaller
     if (wasProcessed && resultBuffer.length < origSize) {
       optimizedFiles[filePath] = new Uint8Array(resultBuffer);
       filesOptimizedCount++;

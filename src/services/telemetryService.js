@@ -3,7 +3,20 @@
 /**
  * In-memory Telemetry & ROI Tracking Service for Condense.
  * Tracks bytes processed, saved, ratios, throughput, cost savings, and carbon emissions.
+ * All data stays strictly in local process memory and is never transmitted externally.
  */
+const RESERVED_EVENT_KEYS = new Set([
+  'timestamp',
+  'category',
+  'bytesIn',
+  'bytesOut',
+  'savedBytes',
+  'durationMs',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 class TelemetryService {
   constructor() {
     this.reset();
@@ -39,28 +52,41 @@ class TelemetryService {
    * @param {Object} metadata - Optional metadata
    */
   record(category, bytesIn, bytesOut, durationMs = 0, metadata = {}) {
+    const safeIn = Number.isFinite(bytesIn) && bytesIn >= 0 ? bytesIn : 0;
+    const safeOut = Number.isFinite(bytesOut) && bytesOut >= 0 ? bytesOut : 0;
+    const safeDuration = Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : 0;
+
     this.totalRequests++;
     this.totalFiles++;
-    this.totalBytesIn += bytesIn;
-    this.totalBytesOut += bytesOut;
-    this.totalDurationMs += durationMs;
+    this.totalBytesIn += safeIn;
+    this.totalBytesOut += safeOut;
+    this.totalDurationMs += safeDuration;
 
-    const catKey = this.categories[category] ? category : 'text';
-    this.categories[catKey].in += bytesIn;
-    this.categories[catKey].out += bytesOut;
+    const catKey = Object.prototype.hasOwnProperty.call(this.categories, category) ? category : 'text';
+    this.categories[catKey].in += safeIn;
+    this.categories[catKey].out += safeOut;
     this.categories[catKey].count += 1;
-    this.categories[catKey].durationMs += durationMs;
+    this.categories[catKey].durationMs += safeDuration;
 
-    // Keep the last 50 recent events for diagnostics
-    this.recentEvents.push({
+    const event = {
       timestamp: Date.now(),
       category: catKey,
-      bytesIn,
-      bytesOut,
-      savedBytes: Math.max(0, bytesIn - bytesOut),
-      durationMs,
-      ...metadata,
-    });
+      bytesIn: safeIn,
+      bytesOut: safeOut,
+      savedBytes: Math.max(0, safeIn - safeOut),
+      durationMs: safeDuration,
+    };
+
+    if (metadata && typeof metadata === 'object') {
+      for (const [k, v] of Object.entries(metadata)) {
+        if (!RESERVED_EVENT_KEYS.has(k)) {
+          event[k] = v;
+        }
+      }
+    }
+
+    // Keep the last 50 recent events for diagnostics
+    this.recentEvents.push(event);
 
     if (this.recentEvents.length > 50) {
       this.recentEvents.shift();
@@ -74,11 +100,11 @@ class TelemetryService {
     const bytesSaved = Math.max(0, this.totalBytesIn - this.totalBytesOut);
     const overallRatio = this.totalBytesIn > 0 ? ((bytesSaved / this.totalBytesIn) * 100).toFixed(1) : '0.0';
 
-    // Economic ROI: Average CDN egress cost ~$0.08 per GB ($0.00000008 per KB)
+    // Economic ROI estimate: Average CDN egress cost ~$0.08 per GB
     const gigabytesSaved = bytesSaved / (1024 * 1024 * 1024);
     const estimatedCostSavingsUsd = Number((gigabytesSaved * 0.08).toFixed(4));
 
-    // Environmental ROI: Global average web data center emissions ~0.2g CO2 per MB transferred
+    // Environmental ROI estimate: ~0.2g CO2 per MB transferred
     const megabytesSaved = bytesSaved / (1024 * 1024);
     const estimatedCo2SavedGrams = Number((megabytesSaved * 0.2).toFixed(2));
 

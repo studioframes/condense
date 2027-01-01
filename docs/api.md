@@ -1,198 +1,176 @@
 # API Reference
 
-Condense v1.0.0 provides three versatile integration surfaces:
-1. **Programmatic SDK & Fluent Pipelines** for deep application logic.
-2. **Worker Pool** for high-throughput multi-threaded batch operations.
-3. **HTTP Server & Middleware** for network microservices and Express applications.
-4. **CLI** for terminal-based and build-script asset processing.
+Condense provides four integration surfaces:
+1. **Programmatic SDK & Fluent Pipelines** for in-process Node.js usage.
+2. **Worker Pool** for offloading tasks to background `worker_threads`.
+3. **HTTP Server & Express App** for microservice or middleware integration.
+4. **CLI** for local file and directory optimization.
 
 ---
 
 ## 1. Programmatic SDK Exports
 
-Import helpers directly from `@studioframes/condense`:
-
 ```javascript
+const condense = require('@studioframes/condense');
 const {
   createPipeline,
+  CondensePipeline,
   WorkerPool,
   getWorkerPool,
+  optimizeImage,
   optimizePerceptualImage,
   generateResponsiveMatrix,
-  packSvgSprites,
-  optimizeZip,
-  optimizeFont,
-  optimizePdf,
-  mangleTokens,
-  optimizeImage,
+  generatePictureHtml,
   optimizeText,
   optimizeMediaStream,
   extractVideoThumbnail,
   optimizeEsbuild,
   optimizeWasm,
-  presetService,
-  telemetryService,
+  optimizeZip,
+  optimizeFont,
+  optimizePdf,
+  packSvgSprites,
+  mangleTokens,
+  calculateSSIM,
+  calculatePSNR,
+  presets,
+  registerPreset,
+  getPreset,
+  listPresets,
+  telemetry,
   condenseApp,
-} = require('@studioframes/condense');
+} = condense;
 ```
 
 ---
 
-### Fluent Pipeline: `createPipeline(input, mimeType)`
-Constructs a chainable processing pipeline for an input Buffer or string.
+### Fluent Pipeline: `createPipeline(options)`
+Constructs a chainable processing pipeline. Calling `condense(options)` is equivalent to `createPipeline(options)`.
 
 **Methods:**
-- `.preset(presetName)`: Applies a pre-configured recipe (e.g. `'web-hero'`, `'avatar-thumbnail'`, `'production-bundle'`).
-- `.resize({ width, height, fit })`: Resizes image assets.
-- `.perceptual({ targetSsim, targetPsnr, format })`: Runs binary search perceptual optimization.
-- `.minify(options)`: Minifies text/code assets.
-- `.toBuffer()`: Executes pipeline and returns a `Promise<Buffer>`.
-- `.toStream()`: Executes pipeline and returns a readable Stream.
+- `.preset(presetName, overrides?)`: Applies a built-in or custom preset.
+- `.method(mode)`: `'quality'`, `'balanced'`, or `'extreme'`.
+- `.resize(resizeOptions)`: Merges `{ width, height, fit, gravity }`.
+- `.convert(targetFormat)`: Sets target image format (`'webp'`, `'avif'`, `'jpeg'`, `'png'`).
+- `.perceptual({ targetSSIM })`: Enables adaptive SSIM optimization (`0`–`1`, default `0.96`).
+- `.image(opts)` / `.text(opts)` / `.wasm(opts)` / `.archive(opts)`: Merges category options.
+- `.process(inputBuffer, mimeOrPath)`: Returns `Promise<{ buffer, outMime, stats }>`.
+- `.stream(mimeOrExt)`: Returns a Node.js `Transform` stream (bounded at `50 MB` by default; override via `maxStreamBytes`).
 
 ```javascript
-const buffer = await createPipeline(rawImage, 'image/jpeg')
+const { buffer, outMime, stats } = await createPipeline()
   .preset('web-hero')
-  .toBuffer();
+  .process(rawImage, 'image/jpeg');
 ```
 
 ---
 
 ### Perceptual Image Optimizer: `optimizePerceptualImage(buffer, mimeType, options)`
-Optimizes an image via binary search against SSIM/PSNR mathematical thresholds.
+Optimizes an image via binary search against an SSIM target.
 
-**Parameters:**
-- `buffer` (Buffer): Source image data.
-- `mimeType` (string): Input MIME (e.g., `'image/jpeg'`, `'image/png'`).
-- `options` (object):
-  - `targetSsim` (number, default: `0.95`): SSIM index target (0.0 to 1.0).
-  - `targetPsnr` (number, optional): Minimum PSNR threshold in dB.
-  - `format` (string, optional): Target format (`'webp'`, `'avif'`, `'jpeg'`, `'png'`).
-  - `maxIterations` (number, default: `6`): Binary search iterations.
+**Options:**
+- `targetSSIM` (number, default: `0.96`): Clamped to `0`–`1`.
+- `minQuality` (number, default: `20`), `maxQuality` (number, default: `95`).
+- `targetFormat` (`'webp' | 'avif' | 'jpeg' | 'jpg' | 'png'`).
 
-**Returns:** `Promise<{ buffer: Buffer, ssim: number, psnr: number, finalQuality: number, outMime: string }>`
+**Returns:** `Promise<{ buffer, outMime, quality, ssim, savingsPercent }>`
 
 ---
 
 ### Responsive Matrix: `generateResponsiveMatrix(buffer, mimeType, options)`
-Generates multi-resolution variants across standard breakpoints and modern formats (WebP/AVIF).
+Generates multi-resolution variants across requested breakpoints and formats.
 
-**Parameters:**
-- `buffer` (Buffer): Input image buffer.
-- `mimeType` (string): Input MIME type.
-- `options` (object):
-  - `widths` (number[], default: `[320, 640, 1024, 1920]`): Breakpoint widths. A maximum of 12 unique widths is accepted, each from 1 to 10000 pixels.
-  - `formats` (string[], default: `['avif', 'webp']`): Output formats.
-  - `method` (string): `'quality'`, `'balanced'`, or `'extreme'`.
+**Options:**
+- `widths` (number[], default: `[320, 640, 1024, 1920]`): Up to 12 unique integers (`1`–`10000`).
+- `formats` (string[], default: `['avif', 'webp', 'jpeg']`).
+- `method` (`'quality' | 'balanced' | 'extreme'`, default: `'balanced'`).
+- `fit`, `cropStrategy` / `gravity`.
 
-**Returns:** `Promise<{ variants: Array<{ width, format, buffer, byteLength }>, html: string }>`
+**Returns:** `Promise<{ original: { width, height, size, mimeType }, variants: Array<{ format, mimeType, width, height, size, buffer, descriptor }> }>`
+
+Pass the result to `generatePictureHtml(matrixResult, { alt, className, sizes, loading })` to obtain safe, attribute-escaped `<picture>` HTML.
 
 ---
 
-### In-Memory SVG Sprites: `packSvgSprites(svgItems, options)`
-Packs an array of individual SVG strings or buffers into a consolidated `<svg><defs><symbol>` spritesheet.
+### In-Memory SVG Sprites: `packSvgSprites(items, options)`
+Packs an array (`[{ id, svg | content }]`) or object map (`{ name: svgStringOrBuffer }`) into a sanitized `<svg><defs><symbol>` spritesheet using SVGO v4 with `removeScripts`.
 
-**Parameters:**
-- `svgItems` (Array<{ id: string, content: string|Buffer }>): List of icons.
-- `options` (object, optional): Configuration for SVGO minification.
+**Options:** `{ method?: 'quality' | 'balanced' | 'extreme', prefix?: string }`
 
-**Returns:** `string` (The combined SVG spritesheet markup).
+**Returns:** `Promise<{ buffer, outMime, symbolIds, stats }>`
 
 ---
 
 ### In-Memory ZIP Optimizer: `optimizeZip(zipBuffer, options)`
-Recursively decompresses, optimizes internal assets (images, text, fonts, binaries), and repacks the ZIP in memory.
+Decompresses, optimizes supported internal entries, and repacks the ZIP in memory while enforcing entry count and actual uncompressed byte limits.
 
-**Parameters:**
-- `zipBuffer` (Buffer): Input ZIP archive.
-- `options` (object):
-  - `method` (string): `'quality'`, `'balanced'`, or `'extreme'`.
-  - `level` (number, default: `9`): DEFLATE compression level.
+**Options:** `{ method?, maxEntries?, maxUncompressedBytes? }`
 
-**Returns:** `Promise<{ buffer: Buffer, originalSize: number, optimizedSize: number, processedFiles: number }>`
+**Returns:** `Promise<{ buffer, outMime, stats }>`
 
 ---
 
-### Font Table Stripper: `optimizeFont(fontBuffer, mimeType, options)`
-Strips non-essential metadata tables from TrueType and OpenType font binaries.
+### Font Table Stripper: `optimizeFont(fontBuffer, options)`
+Strips discardable SFNT metadata tables (`DSIG`, `VDMX`, `LTSH`, `hdmx`, `PCLT`, `meta`, `feat`) from TrueType/OpenType binaries with strict table bounds validation.
 
-**Parameters:**
-- `fontBuffer` (Buffer): Font binary data.
-- `mimeType` (string): `'font/ttf'`, `'font/otf'`, `'font/woff'`.
-- `options` (object):
-  - `tablesToDrop` (string[], default: `['DSIG', 'hdmx', 'LTSH', 'PCLT']`).
+**Options:** `{ method?, stripTables?: string[] }`
 
-**Returns:** `Promise<{ buffer: Buffer, droppedTables: string[], byteLength: number }>`
+**Returns:** `{ buffer, outMime, stats }`
+
+---
+
+### PDF Optimizer: `optimizePdf(pdfBuffer, options)`
+Strips comments outside binary stream payloads and removes XMP metadata packets in `balanced`/`extreme` modes while scanning FlateDecode streams within strict decompression caps.
+
+**Options:** `{ method? }`
+
+**Returns:** `{ buffer, outMime, stats }`
 
 ---
 
 ### Cross-Document Token Mangling: `mangleTokens({ html, css, js }, options)`
-Coordinately minifies class names and IDs across interdependent HTML, CSS, and JS.
+Coordinately shortens class names and element IDs across HTML, CSS, and JS strings or buffers.
 
-**Parameters:**
-- `{ html?: string, css?: string, js?: string }`
-- `options` (object):
-  - `prefix` (string, default: `'_'`): Prefix for generated tokens.
-  - `reserved` (string[]): Tokens that should not be renamed.
+**Options:** `{ preservePatterns?: RegExp[], reservedTokens?: string[] }`
 
-**Returns:** `{ html?: string, css?: string, js?: string, tokenMap: Record<string, string> }`
+**Returns:** `{ html: Buffer|null, css: Buffer|null, js: Buffer|null, tokenMap: { classes, ids }, stats }`
 
 ---
 
 ## 2. Multi-Threaded Worker Pool
 
-For CPU-intensive batch jobs, offload work to background `worker_threads`:
-
 ```javascript
 const { getWorkerPool } = require('@studioframes/condense');
 
-const pool = getWorkerPool({ maxWorkers: 4 });
-const result = await pool.execute('optimizeImage', {
-  buffer: rawBuffer,
-  mimeType: 'image/png',
-  method: 'balanced',
+const pool = getWorkerPool();
+const result = await pool.runTask({
+  type: 'text',
+  buffer: Buffer.from('body { color: #ffffff; }'),
+  mimeType: 'text/css',
+  method: 'extreme',
 });
 ```
+
+Supported task `type` values: `'image'`, `'perceptual-image'`, `'text'`, `'esbuild'`, `'wasm'`, `'archive'`. Call `pool.destroy()` to terminate workers and reject pending tasks cleanly.
 
 ---
 
 ## 3. HTTP Endpoints
 
-Condense runs as an Express router or standalone microservice.
-
 ### `POST /optimize`
-Accepts a multipart file upload (`file` field).
+Accepts a multipart file upload (`file` field, max 50 MB). Supports `method`, `preset`, `perceptual`, `targetSSIM`, `width`, `height`, `fps`, `fit`, `gravity`, `cropStrategy`, `keepMetadata`, `keepFormat`, `targetFormat`, `responsive`, `widths`, `alt`, `faststart`, `thumbnail`, and `normalizeAudio`.
 
-**Form parameters:**
-- `method`: `'quality'`, `'balanced'`, `'extreme'`
-- `width`, `height`, `fit`: Optional image dimensions
-- `targetSsim`: Perceptual SSIM target (e.g. `0.95`)
-- `preset`: Pre-configured optimization recipe name
-- `faststart`: MP4 faststart streaming flag
-- `thumbnail`: Video thumbnail extraction flag
+### `POST /mangle`
+Accepts JSON `{ html?, css?, js?, options? }` and returns mangled strings, `tokenMap`, and `stats`.
+
+### `POST /sprites`
+Accepts JSON `{ items, options? }` and returns the packed `image/svg+xml` buffer with a sanitized `X-Condense-Symbols` header.
 
 ### `GET /health`
-Returns process status, uptime, and system memory diagnostics.
+Returns process status, uptime, memory usage, CPU load, platform, and arch.
 
----
+### `GET /metrics` & `GET /telemetry`
+Returns local in-memory `telemetry.getMetrics()` statistics.
 
-## 4. Presets & Telemetry
-
-### Presets
-Built-in recipes: `web-hero`, `avatar-thumbnail`, `production-bundle`, `ultra-archive`, `email-safe`, `social-share`.
-
-Register custom presets:
-```javascript
-presetService.registerPreset('my-recipe', {
-  image: { method: 'extreme', format: 'webp', targetSsim: 0.92 },
-  text: { method: 'extreme' },
-});
-```
-
-### Telemetry
-Track bandwidth savings and estimated financial ROI in real time:
-
-```javascript
-const stats = telemetryService.getMetrics();
-console.log(`Saved ${stats.totalSavedBytesFormatted} ($${stats.estimatedCostSavingsUsd})`);
-```
-
+### `GET /presets`
+Returns all registered built-in and custom presets.

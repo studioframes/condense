@@ -12,6 +12,9 @@ const { optimizePdf } = require('./pdfService');
 const { getPreset } = require('./presetService');
 const telemetry = require('./telemetryService');
 
+const DEFAULT_MAX_STREAM_BYTES = 50 * 1024 * 1024; // 50MB cap to prevent OOM DoS
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const EXT_TO_MIME = {
   '.js': 'application/javascript',
   '.css': 'text/css',
@@ -41,10 +44,20 @@ const EXT_TO_MIME = {
 
 const ESBUILD_EXTS = new Set(['.ts', '.jsx', '.tsx']);
 
+function safeAssign(target, source) {
+  if (!source || typeof source !== 'object') return target;
+  for (const [k, v] of Object.entries(source)) {
+    if (!UNSAFE_KEYS.has(k)) {
+      target[k] = v;
+    }
+  }
+  return target;
+}
+
 class CondensePipeline {
   constructor(options = {}) {
     this._method = options.method || 'quality';
-    this._options = { ...options };
+    this._options = safeAssign({}, options);
     this._transforms = [];
     this._presetName = null;
   }
@@ -53,8 +66,8 @@ class CondensePipeline {
     this._presetName = name;
     const preset = getPreset(name);
     if (preset) {
-      this._method = overrides.method || preset.method || this._method;
-      this._options = { ...preset.options, ...overrides };
+      this._method = (overrides && overrides.method) || preset.method || this._method;
+      this._options = safeAssign(safeAssign({}, preset.options), overrides);
     }
     return this;
   }
@@ -65,7 +78,7 @@ class CondensePipeline {
   }
 
   resize(resizeOptions) {
-    this._options = { ...this._options, ...resizeOptions };
+    this._options = safeAssign({ ...this._options }, resizeOptions);
     return this;
   }
 
@@ -76,27 +89,30 @@ class CondensePipeline {
 
   perceptual(perceptualOptions = {}) {
     this._options.perceptual = true;
-    this._options.targetSSIM = perceptualOptions.targetSSIM || 0.96;
+    const target = typeof perceptualOptions.targetSSIM === 'number' && Number.isFinite(perceptualOptions.targetSSIM)
+      ? Math.max(0, Math.min(1, perceptualOptions.targetSSIM))
+      : 0.96;
+    this._options.targetSSIM = target;
     return this;
   }
 
   image(imgOptions = {}) {
-    this._options = { ...this._options, ...imgOptions };
+    this._options = safeAssign({ ...this._options }, imgOptions);
     return this;
   }
 
   text(textOptions = {}) {
-    this._options = { ...this._options, ...textOptions };
+    this._options = safeAssign({ ...this._options }, textOptions);
     return this;
   }
 
   wasm(wasmOptions = {}) {
-    this._options = { ...this._options, ...wasmOptions };
+    this._options = safeAssign({ ...this._options }, wasmOptions);
     return this;
   }
 
   archive(archiveOptions = {}) {
-    this._options = { ...this._options, ...archiveOptions };
+    this._options = safeAssign({ ...this._options }, archiveOptions);
     return this;
   }
 
@@ -112,8 +128,11 @@ class CondensePipeline {
     const buffer = Buffer.isBuffer(inputBuffer) ? inputBuffer : Buffer.from(inputBuffer);
     const origSize = buffer.length;
 
-    const mimeType = mimeOrPath.includes('/') ? mimeOrPath : (EXT_TO_MIME[path.extname(mimeOrPath).toLowerCase()] || 'application/octet-stream');
-    const ext = path.extname(mimeOrPath).toLowerCase();
+    const target = String(mimeOrPath || '');
+    const ext = path.extname(target).toLowerCase();
+    const mimeType = target.includes('/')
+      ? target
+      : (EXT_TO_MIME[ext] || 'application/octet-stream');
 
     let resultBuffer = buffer;
     let outMime = mimeType;
@@ -191,20 +210,33 @@ class CondensePipeline {
    */
   stream(mimeOrExt = 'application/octet-stream') {
     const chunks = [];
+    let totalBytes = 0;
+    const maxBytes =
+      typeof this._options.maxStreamBytes === 'number' && Number.isFinite(this._options.maxStreamBytes) && this._options.maxStreamBytes > 0
+        ? this._options.maxStreamBytes
+        : DEFAULT_MAX_STREAM_BYTES;
     const pipeline = this;
 
     return new Transform({
-      transform(chunk, encoding, callback) {
+      transform(chunk, _encoding, callback) {
+        totalBytes += chunk.length;
+        if (totalBytes > maxBytes) {
+          chunks.length = 0;
+          callback(new Error(`Stream exceeds maximum buffered size of ${maxBytes} bytes.`));
+          return;
+        }
         chunks.push(chunk);
         callback();
       },
       async flush(callback) {
         try {
           const inputBuffer = Buffer.concat(chunks);
+          chunks.length = 0;
           const result = await pipeline.process(inputBuffer, mimeOrExt);
           this.push(result.buffer);
           callback();
         } catch (err) {
+          chunks.length = 0;
           callback(err);
         }
       },

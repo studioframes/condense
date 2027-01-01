@@ -3,6 +3,28 @@
 const sharp = require('sharp');
 const { calculateSSIM } = require('./ssimService');
 
+const MAX_IMAGE_DIMENSION = 16384;
+const MAX_PERCEPTUAL_PIXELS = 40_000_000; // ~120MB raw RGB ceiling
+const ALLOWED_PERCEPTUAL_FORMATS = new Set(['webp', 'avif', 'jpeg', 'jpg', 'png']);
+
+function escapeHtmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function clampDimension(raw) {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const parsed = parseInt(raw, 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_IMAGE_DIMENSION) {
+    return undefined;
+  }
+  return parsed;
+}
+
 /**
  * Maps gravity / crop focus strings to Sharp positioning strategies
  */
@@ -39,9 +61,9 @@ async function optimizeImage(buffer, mimeType, method = 'quality', options = {})
 
     // Intelligent Dynamic Resizing & Saliency-Aware Smart Cropping
     if (options.width || options.height) {
-      const width = options.width ? parseInt(options.width, 10) : undefined;
-      const height = options.height ? parseInt(options.height, 10) : undefined;
-      if ((width && !isNaN(width)) || (height && !isNaN(height))) {
+      const width = clampDimension(options.width);
+      const height = clampDimension(options.height);
+      if (width || height) {
         const resizeOptions = {
           width,
           height,
@@ -130,14 +152,27 @@ async function optimizeImage(buffer, mimeType, method = 'quality', options = {})
  * Dynamically binary-searches for the minimal quality level that preserves SSIM >= targetSSIM.
  */
 async function optimizePerceptualImage(buffer, mimeType, options = {}) {
-  const targetSSIM = typeof options.targetSSIM === 'number' ? options.targetSSIM : 0.96;
-  const minQuality = options.minQuality || 20;
-  const maxQuality = options.maxQuality || 95;
-  const targetFormat = options.targetFormat || (mimeType === 'image/png' ? 'png' : 'webp');
+  const rawTargetSSIM = typeof options.targetSSIM === 'number' && Number.isFinite(options.targetSSIM)
+    ? options.targetSSIM
+    : 0.96;
+  const targetSSIM = Math.max(0, Math.min(1, rawTargetSSIM));
+  const minQuality = Math.max(1, Math.min(100, Number(options.minQuality) || 20));
+  const maxQuality = Math.max(minQuality, Math.min(100, Number(options.maxQuality) || 95));
+  const requestedFormat = String(
+    options.targetFormat || (mimeType === 'image/png' ? 'png' : 'webp')
+  ).toLowerCase();
+  if (!ALLOWED_PERCEPTUAL_FORMATS.has(requestedFormat)) {
+    throw new Error(`Unsupported target format for perceptual optimization: ${requestedFormat}`);
+  }
+  const targetFormat = requestedFormat;
 
   // Obtain uncompressed raw pixel data of the original
   const originalMeta = await sharp(buffer).metadata();
   const { width, height } = originalMeta;
+
+  if (!width || !height || width * height > MAX_PERCEPTUAL_PIXELS) {
+    throw new Error('Image dimensions are invalid or exceed the perceptual optimization limit.');
+  }
 
   // Extract raw RGB for comparison
   const rawOriginal = await sharp(buffer)
@@ -286,13 +321,13 @@ async function generateResponsiveMatrix(buffer, mimeType, options = {}) {
  */
 function generatePictureHtml(matrixResult, htmlOptions = {}) {
   const { variants, original } = matrixResult;
-  const alt = htmlOptions.alt || '';
-  const className = htmlOptions.className ? ` class="${htmlOptions.className}"` : '';
-  const sizes = htmlOptions.sizes || '(max-width: 768px) 100vw, 50vw';
-  const loading = htmlOptions.loading || 'lazy';
+  const alt = escapeHtmlAttr(htmlOptions.alt || '');
+  const className = htmlOptions.className ? ` class="${escapeHtmlAttr(htmlOptions.className)}"` : '';
+  const sizes = escapeHtmlAttr(htmlOptions.sizes || '(max-width: 768px) 100vw, 50vw');
+  const loading = escapeHtmlAttr(htmlOptions.loading || 'lazy');
 
   // Group variants by format
-  const byFormat = {};
+  const byFormat = Object.create(null);
   for (const v of variants) {
     if (!byFormat[v.mimeType]) byFormat[v.mimeType] = [];
     byFormat[v.mimeType].push(v);
@@ -303,27 +338,32 @@ function generatePictureHtml(matrixResult, htmlOptions = {}) {
   // Sort formats with modern formats first (avif -> webp -> jpeg/png)
   const formatOrder = ['image/avif', 'image/webp', 'image/jpeg', 'image/png'];
   const orderedMimes = Object.keys(byFormat).sort(
-    (a, b) => (formatOrder.indexOf(a) === -1 ? 99 : formatOrder.indexOf(a)) - (formatOrder.indexOf(b) === -1 ? 99 : formatOrder.indexOf(b))
+    (a, b) =>
+      (formatOrder.indexOf(a) === -1 ? 99 : formatOrder.indexOf(a)) -
+      (formatOrder.indexOf(b) === -1 ? 99 : formatOrder.indexOf(b))
   );
 
   let fallbackVariant = null;
 
   for (const mime of orderedMimes) {
+    const safeMime = escapeHtmlAttr(mime);
     const list = byFormat[mime].sort((a, b) => a.width - b.width);
-    const srcsetEntries = list.map((v) => `data:${v.mimeType};base64,${v.buffer.toString('base64')} ${v.width}w`).join(', ');
+    const srcsetEntries = list
+      .map((v) => `data:${escapeHtmlAttr(v.mimeType)};base64,${v.buffer.toString('base64')} ${Number(v.width)}w`)
+      .join(', ');
 
     if (mime === 'image/jpeg' || mime === 'image/png' || !fallbackVariant) {
       fallbackVariant = list[list.length - 1];
     }
 
-    html += `  <source type="${mime}" srcset="${srcsetEntries}" sizes="${sizes}">\n`;
+    html += `  <source type="${safeMime}" srcset="${srcsetEntries}" sizes="${sizes}">\n`;
   }
 
   const fallbackSrc = fallbackVariant
-    ? `data:${fallbackVariant.mimeType};base64,${fallbackVariant.buffer.toString('base64')}`
+    ? `data:${escapeHtmlAttr(fallbackVariant.mimeType)};base64,${fallbackVariant.buffer.toString('base64')}`
     : '';
 
-  html += `  <img src="${fallbackSrc}" width="${original.width}" height="${original.height}" alt="${alt}" loading="${loading}" decoding="async">\n`;
+  html += `  <img src="${fallbackSrc}" width="${Number(original.width)}" height="${Number(original.height)}" alt="${alt}" loading="${loading}" decoding="async">\n`;
   html += '</picture>';
 
   return html;

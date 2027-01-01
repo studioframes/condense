@@ -17,12 +17,12 @@ Because this package is published as an npm package, please confirm you have ver
 
 - [ ] Tested via the standalone CLI (`npx @studioframes/condense optimize ...` or `npm start`)
 - [ ] Tested as an Express middleware import (`condenseApp`)
-- [ ] Tested programmatically (e.g., `createPipeline`, `optimizeImage`, `optimizePerceptualImage`, `optimizeZip`, `optimizeFont`, `optimizeText`, `optimizeMediaStream`, `optimizeEsbuild`)
-- [ ] Passed `npm test` and `npm run lint`
+- [ ] Tested programmatically (e.g., `createPipeline`, `optimizeImage`, `optimizePerceptualImage`, `optimizeZip`, `optimizeFont`, `optimizePdf`, `optimizeWasm`, `packSvgSprites`, `optimizeText`, `optimizeMediaStream`, `optimizeEsbuild`)
+- [ ] Passed `npm test`, `npm run lint`, and `npm audit --audit-level=moderate`
 
 ## Architecture Checklist
 
-- [ ] My changes write zero temporary files to local storage (strictly RAM-only).
+- [ ] My changes write zero temporary files to local storage by default (strictly RAM-only; except MP4 `faststart`, which uses a private `mkdtemp` file with guaranteed cleanup).
 - [ ] No Express dependencies are required inside the `src/services` logic.
 - [ ] Preserves stateless in-memory buffer/stream architectures.
 - [ ] If dealing with HTML/CSS/JS, the `data-condense-ignore` / `/* condense-ignore */` rules are correctly preserved.

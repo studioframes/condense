@@ -17,11 +17,12 @@ const C2 = Math.pow(K2 * L, 2); // 58.5225
  * Y = 0.299 * R + 0.587 * G + 0.114 * B
  */
 function toLuminance(rawBuffer, channels = 3) {
-  const pixelCount = Math.floor(rawBuffer.length / channels);
+  const safeChannels = Number.isInteger(channels) && channels >= 3 ? channels : 3;
+  const pixelCount = Math.floor(rawBuffer.length / safeChannels);
   const luma = new Float32Array(pixelCount);
 
   for (let i = 0; i < pixelCount; i++) {
-    const offset = i * channels;
+    const offset = i * safeChannels;
     const r = rawBuffer[offset];
     const g = rawBuffer[offset + 1];
     const b = rawBuffer[offset + 2];
@@ -37,6 +38,7 @@ function toLuminance(rawBuffer, channels = 3) {
 function calculateMean(data, start, end) {
   let sum = 0;
   const count = end - start;
+  if (count <= 0) return 0;
   for (let i = start; i < end; i++) {
     sum += data[i];
   }
@@ -51,6 +53,9 @@ function calculateStats(dataX, dataY, start, end, meanX, meanY) {
   let varY = 0;
   let covXY = 0;
   const count = end - start;
+  if (count <= 0) {
+    return { varianceX: 0, varianceY: 0, covarianceXY: 0 };
+  }
 
   for (let i = start; i < end; i++) {
     const diffX = dataX[i] - meanX;
@@ -80,8 +85,17 @@ function calculateSSIM(rawBufferA, rawBufferB, options = {}) {
   const channels = options.channels || 3;
   const windowSize = options.windowSize || 8;
 
-  if (!width || !height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
     throw new Error('Width and height are required for SSIM calculation');
+  }
+
+  if (!Number.isInteger(windowSize) || windowSize <= 0) {
+    throw new Error('windowSize must be a positive integer');
+  }
+
+  const expectedBytes = width * height * channels;
+  if (rawBufferA.length < expectedBytes || rawBufferB.length < expectedBytes) {
+    throw new Error('Image buffer is smaller than the declared width, height, and channels');
   }
 
   const lumaA = toLuminance(rawBufferA, channels);
@@ -118,10 +132,11 @@ function calculateSSIM(rawBufferA, rawBufferB, options = {}) {
   }
 
   // Sliding / block window calculation across width and height
+  const windowA = new Float32Array(windowSize * windowSize);
+  const windowB = new Float32Array(windowSize * windowSize);
+
   for (let wy = 0; wy < numY; wy++) {
     for (let wx = 0; wx < numX; wx++) {
-      const windowA = new Float32Array(windowSize * windowSize);
-      const windowB = new Float32Array(windowSize * windowSize);
       let idx = 0;
 
       for (let y = 0; y < windowSize; y++) {
@@ -168,6 +183,13 @@ function calculateSSIM(rawBufferA, rawBufferB, options = {}) {
  * Calculates Peak Signal-to-Noise Ratio (PSNR) in dB
  */
 function calculatePSNR(rawBufferA, rawBufferB, _channels = 3) {
+  if (!rawBufferA || !rawBufferB || rawBufferA.length !== rawBufferB.length) {
+    throw new Error('Image buffers must have equal lengths for PSNR calculation');
+  }
+  if (rawBufferA.length === 0) {
+    return { psnr: Infinity, mse: 0 };
+  }
+
   let mse = 0;
 
   for (let i = 0; i < rawBufferA.length; i++) {

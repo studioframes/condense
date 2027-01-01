@@ -119,19 +119,31 @@ function printHeader() {
   console.log('');
 }
 
+const VALID_METHODS = new Set(['quality', 'balanced', 'extreme']);
+
 /**
  * Recursively walk a directory and return absolute paths of files
- * with supported extensions.
+ * with supported extensions, skipping symlinks to avoid traversal cycles.
  */
-function collectFiles(dirPath) {
+function collectFiles(dirPath, visitedDirs = new Set()) {
   const results = [];
+  let realDir;
+  try {
+    realDir = fs.realpathSync(dirPath);
+  } catch {
+    return results;
+  }
+  if (visitedDirs.has(realDir)) return results;
+  visitedDirs.add(realDir);
+
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
 
   for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(dirPath, entry.name);
 
     if (entry.isDirectory()) {
-      results.push(...collectFiles(fullPath));
+      results.push(...collectFiles(fullPath, visitedDirs));
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (ALL_SUPPORTED.has(ext)) {
@@ -153,6 +165,7 @@ function parseArgs(argv) {
     perceptual: false,
     output: null,
     help: false,
+    error: null,
   };
 
   let i = 0;
@@ -163,16 +176,35 @@ function parseArgs(argv) {
       args.help = true;
       i++;
     } else if (arg === '--method' || arg === '-m') {
-      args.method = argv[++i] || 'quality';
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) {
+        args.error = 'Missing value for --method (expected: quality, balanced, extreme).';
+        return args;
+      }
+      if (!VALID_METHODS.has(next)) {
+        args.error = `Invalid method "${next}" (expected: quality, balanced, extreme).`;
+        return args;
+      }
+      args.method = next;
       i++;
     } else if (arg === '--preset' || arg === '-p') {
-      args.preset = argv[++i] || null;
+      const next = argv[++i];
+      if (!next || next.startsWith('-')) {
+        args.error = 'Missing value for --preset.';
+        return args;
+      }
+      args.preset = next;
       i++;
     } else if (arg === '--perceptual') {
       args.perceptual = true;
       i++;
     } else if (arg === '--output' || arg === '-o') {
-      args.output = argv[++i] || null;
+      const next = argv[++i];
+      if (!next) {
+        args.error = 'Missing value for --output.';
+        return args;
+      }
+      args.output = next;
       i++;
     } else if (!arg.startsWith('-') && args.input === null) {
       args.input = arg;
@@ -292,6 +324,14 @@ async function runOptimize(argv) {
     return;
   }
 
+  if (args.error) {
+    showHelp();
+    console.log(`  ${c.red}✗ Error: ${args.error}${c.reset}`);
+    console.log('');
+    process.exitCode = 1;
+    return;
+  }
+
   if (!args.input) {
     showHelp();
     console.log(`  ${c.red}✗ Error: No input path provided.${c.reset}`);
@@ -378,7 +418,10 @@ async function runOptimize(argv) {
         destPath = outputFile;
       } else if (outputDir) {
         const relativePath = path.relative(inputPath, filePath);
-        destPath = path.join(outputDir, relativePath);
+        destPath = path.resolve(outputDir, relativePath);
+        if (!destPath.startsWith(outputDir + path.sep)) {
+          throw new Error(`Resolved output path escapes output directory: ${destPath}`);
+        }
       } else {
         destPath = filePath;
       }
@@ -413,6 +456,10 @@ async function runOptimize(argv) {
     }
   }
 
+  if (errors > 0) {
+    process.exitCode = 1;
+  }
+
   const bytesSaved = Math.max(0, totalOriginalBytes - totalOptimizedBytes);
   const overallReduction = totalOriginalBytes > 0
     ? (((totalOriginalBytes - totalOptimizedBytes) / totalOriginalBytes) * 100).toFixed(1)
@@ -438,7 +485,14 @@ function runServer() {
   console.log(`  ${c.muted}● GET /metrics for real-time ROI telemetry${c.reset}`);
   console.log('');
 
-  app.listen(PORT);
+  const server = app.listen(PORT);
+  const shutdown = () => {
+    server.close(() => {
+      process.exit(0);
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 // ── Entry point ────────────────────────────────────────────────────────────────

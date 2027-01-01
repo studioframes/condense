@@ -4,6 +4,8 @@
  * Built-in Preset and Recipe System for Condense.
  */
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const BUILTIN_PRESETS = {
   'web-hero': {
     description: 'High-impact responsive hero banner optimized for web delivery',
@@ -83,6 +85,17 @@ const BUILTIN_PRESETS = {
 
 const customPresets = new Map();
 
+function sanitizeObjectKeys(obj) {
+  const clean = {};
+  if (!obj || typeof obj !== 'object') return clean;
+  for (const [k, v] of Object.entries(obj)) {
+    if (!UNSAFE_KEYS.has(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
 /**
  * Registers a new user-defined preset.
  *
@@ -93,10 +106,14 @@ function registerPreset(name, config) {
   if (!name || typeof name !== 'string') {
     throw new Error('Preset name must be a non-empty string');
   }
+  const key = name.toLowerCase();
+  if (UNSAFE_KEYS.has(key)) {
+    throw new Error(`Invalid preset name: "${name}"`);
+  }
   if (!config || typeof config !== 'object') {
     throw new Error('Preset config must be an object');
   }
-  customPresets.set(name.toLowerCase(), config);
+  customPresets.set(key, config);
 }
 
 /**
@@ -106,12 +123,13 @@ function registerPreset(name, config) {
  * @returns {Object|null}
  */
 function getPreset(name) {
-  if (!name) return null;
-  const key = String(name).toLowerCase();
+  if (!name || typeof name !== 'string') return null;
+  const key = name.toLowerCase();
+  if (UNSAFE_KEYS.has(key)) return null;
   if (customPresets.has(key)) {
     return customPresets.get(key);
   }
-  if (BUILTIN_PRESETS[key]) {
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_PRESETS, key)) {
     return BUILTIN_PRESETS[key];
   }
   return null;
@@ -123,12 +141,14 @@ function getPreset(name) {
  * @returns {Object}
  */
 function listPresets() {
-  const all = {};
+  const all = Object.create(null);
   for (const [k, v] of Object.entries(BUILTIN_PRESETS)) {
     all[k] = { ...v, builtIn: true };
   }
   for (const [k, v] of customPresets.entries()) {
-    all[k] = { ...v, builtIn: false };
+    if (!UNSAFE_KEYS.has(k)) {
+      all[k] = { ...v, builtIn: false };
+    }
   }
   return all;
 }
@@ -137,17 +157,19 @@ function listPresets() {
  * Resolves user options merged on top of a preset.
  */
 function resolveOptionsWithPreset(presetNameOrOptions, overrides = {}) {
+  const safeOverrides = sanitizeObjectKeys(overrides);
   if (typeof presetNameOrOptions === 'string') {
     const preset = getPreset(presetNameOrOptions);
     if (preset) {
       return {
-        method: overrides.method || preset.method,
-        ...preset.options,
-        ...overrides,
+        method: safeOverrides.method || preset.method,
+        ...sanitizeObjectKeys(preset.options),
+        ...safeOverrides,
       };
     }
+    return safeOverrides;
   }
-  return { ...presetNameOrOptions, ...overrides };
+  return { ...sanitizeObjectKeys(presetNameOrOptions), ...safeOverrides };
 }
 
 module.exports = {

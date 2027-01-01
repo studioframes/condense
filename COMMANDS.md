@@ -1,6 +1,6 @@
 # Condense CLI Commands
 
-Condense comes with a fast, zero-dependency local file optimization CLI. You can run it via `npx` without installing it globally.
+Condense comes with a fast local file optimization CLI. You can run it via `npx` without installing it globally.
 
 ## Usage
 
@@ -29,6 +29,7 @@ Specifies the output destination for optimized files:
 - **Default Behavior**: If you omit this flag, Condense optimizes files **in-place** (overwriting originals).
 - **Single File Mode**: If the input is a single file, the output should be the desired output file path (e.g. `out.webp`, `bundle.min.js`).
 - **Directory Mode**: If the input is a directory, the output should be a target directory. Condense mirrors the original directory structure inside the output folder and saves all optimized assets there, leaving source files untouched.
+- **Safety Notes**: Directory walks skip symlinks and guard against cycles, output paths are confined inside `-o`, invalid flag values are rejected, and errors exit with code `1`.
 
 ### `-h, --help`
 
@@ -73,5 +74,4 @@ Running the CLI without subcommands launches the standalone Express microservice
 npx @studioframes/condense
 ```
 
-This spins up the server on port `3000` (or `PORT` environment variable), exposing `POST /optimize` and `GET /health` endpoints.
-
+This spins up the server on port `3000` (or `PORT` environment variable), exposing `POST /optimize`, `GET /health`, `GET /metrics`, and `GET /telemetry` endpoints.

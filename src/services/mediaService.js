@@ -3,9 +3,14 @@
 const ffmpegStatic = require('ffmpeg-static');
 const { spawn } = require('child_process');
 const { Readable, PassThrough } = require('stream');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+
+const DEFAULT_TIMEOUT_MS = 30000;
+const MAX_TIMEOUT_MS = 120000;
+const MAX_STDERR_BYTES = 16 * 1024;
 
 function parseVideoDimension(value, name) {
   if (typeof value === 'number') {
@@ -23,8 +28,10 @@ function parseVideoDimension(value, name) {
 }
 
 function parseVideoFps(value) {
-  if ((typeof value === 'number' || typeof value === 'string') &&
-      (typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(value))) {
+  if (
+    (typeof value === 'number' || typeof value === 'string') &&
+    (typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(value))
+  ) {
     const parsed = Number(value);
     if (Number.isFinite(parsed) && parsed > 0 && parsed <= 240) {
       return parsed;
@@ -34,10 +41,64 @@ function parseVideoFps(value) {
   throw new TypeError('fps must be a number greater than 0 and at most 240');
 }
 
+function resolveTimeoutMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.min(Math.floor(value), MAX_TIMEOUT_MS);
+  }
+  return DEFAULT_TIMEOUT_MS;
+}
+
+function createPrivateTempFile() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'condense-media-'));
+  const filePath = path.join(dir, `${crypto.randomUUID()}.mp4`);
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    fs.rm(dir, { recursive: true, force: true }, () => {});
+  };
+  return { filePath, cleanup };
+}
+
+function killProcessSafely(proc) {
+  if (!proc || proc.killed) return;
+  try {
+    proc.kill('SIGTERM');
+    const forceTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // Process already exited
+      }
+    }, 1000);
+    if (typeof forceTimer.unref === 'function') forceTimer.unref();
+  } catch {
+    // Process already exited
+  }
+}
+
+function drainStderr(stderrStream) {
+  if (!stderrStream) return () => '';
+  let buffered = '';
+  stderrStream.on('data', (chunk) => {
+    if (buffered.length < MAX_STDERR_BYTES) {
+      buffered += chunk.toString('utf8').slice(0, MAX_STDERR_BYTES - buffered.length);
+    }
+  });
+  stderrStream.on('error', () => {});
+  return () => buffered.trim();
+}
+
 /**
  * Extracts the first frame of a video as a WebP image thumbnail.
  */
 async function extractVideoThumbnail(buffer, options = {}) {
+  if (!ffmpegStatic) {
+    throw new Error('FFmpeg binary is not available on this platform');
+  }
+
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
+
   return new Promise((resolve, reject) => {
     const inputStream = Readable.from(buffer);
     const args = ['-protocol_whitelist', 'pipe,fd', '-i', 'pipe:0', '-vframes', '1'];
@@ -52,14 +113,40 @@ async function extractVideoThumbnail(buffer, options = {}) {
 
     const ffmpegProcess = spawn(ffmpegStatic, args);
     const outChunks = [];
+    let settled = false;
+    drainStderr(ffmpegProcess.stderr);
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      killProcessSafely(ffmpegProcess);
+      inputStream.destroy();
+      reject(new Error(`FFmpeg thumbnail extraction timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
 
     ffmpegProcess.stdout.on('data', (chunk) => outChunks.push(chunk));
-    ffmpegProcess.on('error', (err) => reject(err));
+    ffmpegProcess.stdout.on('error', () => {});
+    ffmpegProcess.stdin.on('error', () => {
+      // Ignore EPIPE when FFmpeg exits before consuming all input
+    });
+    inputStream.on('error', (err) => {
+      killProcessSafely(ffmpegProcess);
+      finish(() => reject(err));
+    });
+    ffmpegProcess.on('error', (err) => finish(() => reject(err)));
     ffmpegProcess.on('close', (code) => {
       if (code === 0) {
-        resolve({ buffer: Buffer.concat(outChunks), outMime: 'image/webp' });
+        finish(() => resolve({ buffer: Buffer.concat(outChunks), outMime: 'image/webp' }));
       } else {
-        reject(new Error(`FFmpeg thumbnail extraction exited with code ${code}`));
+        finish(() => reject(new Error(`FFmpeg thumbnail extraction exited with code ${code}`)));
       }
     });
 
@@ -72,10 +159,15 @@ async function extractVideoThumbnail(buffer, options = {}) {
  * EBU R128 loudness normalization, smart encoding presets, and animated conversions.
  */
 function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {}) {
+  if (!ffmpegStatic) {
+    throw new Error('FFmpeg binary is not available on this platform');
+  }
+
   const isExtreme = method === 'extreme';
   const isBalanced = method === 'balanced';
   const isVideo = mimeType.startsWith('video/');
   const isAudio = mimeType.startsWith('audio/');
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs);
 
   // Create in-memory readable stream
   const inputStream = Readable.from(buffer);
@@ -83,7 +175,7 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
 
   let outMime = mimeType;
   const args = ['-protocol_whitelist', 'pipe,fd', '-i', 'pipe:0'];
-  let tempPath = null;
+  let tempHandle = null;
 
   if (isVideo) {
     outMime = 'video/mp4';
@@ -92,11 +184,9 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
 
     if (options.faststart) {
       // For standard MP4 faststart (moov atom at start), FFmpeg requires disk seeking.
+      // Use a private mkdtemp directory and cryptographic filename with guaranteed cleanup.
       args.push('-movflags', 'faststart');
-      tempPath = path.join(
-        os.tmpdir(),
-        `condense_${Date.now()}_${Math.random().toString(36).substring(7)}.mp4`
-      );
+      tempHandle = createPrivateTempFile();
     } else {
       // Critical for streaming MP4 out of memory: frag_keyframe + empty_moov
       args.push('-movflags', 'frag_keyframe+empty_moov');
@@ -170,45 +260,100 @@ function optimizeMediaStream(buffer, mimeType, method = 'quality', options = {})
     }
   }
 
-  if (tempPath) {
-    args.push('-y', tempPath);
+  if (tempHandle) {
+    args.push('-y', tempHandle.filePath);
   } else {
     args.push('pipe:1');
   }
 
   // Spawn FFmpeg process
   const ffmpegProcess = spawn(ffmpegStatic, args);
+  let finished = false;
+  let stdoutEnded = false;
+  let readStream = null;
+  drainStderr(ffmpegProcess.stderr);
 
-  // Attach error handlers
-  ffmpegProcess.on('error', (err) => {
-    outputStream.emit('error', new Error(`FFmpeg processing failed: ${err.message}`));
-    if (tempPath && fs.existsSync(tempPath)) {
-      fs.unlink(tempPath, () => {});
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (tempHandle) tempHandle.cleanup();
+  };
+
+  const timer = setTimeout(() => {
+    if (finished) return;
+    finished = true;
+    killProcessSafely(ffmpegProcess);
+    inputStream.destroy();
+    if (readStream) readStream.destroy();
+    cleanup();
+    outputStream.emit('error', new Error(`FFmpeg processing timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  if (ffmpegProcess.stdout) {
+    ffmpegProcess.stdout.on('end', () => {
+      stdoutEnded = true;
+    });
+  }
+
+  // If consumer destroys the stream before stdout completes, terminate FFmpeg & clean up temp files
+  outputStream.on('close', () => {
+    if (!finished && !stdoutEnded && !outputStream.readableEnded) {
+      finished = true;
+      killProcessSafely(ffmpegProcess);
+      inputStream.destroy();
+      if (readStream) readStream.destroy();
+      cleanup();
     }
   });
 
+  // Prevent unhandled EPIPE when FFmpeg exits before stdin drains
+  ffmpegProcess.stdin.on('error', () => {});
+  ffmpegProcess.stdout.on('error', () => {});
+  inputStream.on('error', (err) => {
+    if (finished) return;
+    finished = true;
+    killProcessSafely(ffmpegProcess);
+    cleanup();
+    outputStream.emit('error', new Error(`Media input stream failed: ${err.message}`));
+  });
+
+  // Attach error handlers
+  ffmpegProcess.on('error', (err) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    outputStream.emit('error', new Error(`FFmpeg processing failed: ${err.message}`));
+  });
+
   // Handle process completion / exit code
-  ffmpegProcess.on('exit', (code) => {
+  ffmpegProcess.on('close', (code) => {
+    if (finished) return;
     if (code !== 0 && code !== null) {
+      finished = true;
+      cleanup();
       outputStream.emit('error', new Error(`FFmpeg exited with code ${code}`));
-      if (tempPath && fs.existsSync(tempPath)) {
-        fs.unlink(tempPath, () => {});
-      }
-    } else if (tempPath) {
-      const readStream = fs.createReadStream(tempPath);
-      readStream.on('end', () => fs.unlink(tempPath, () => {}));
+    } else if (tempHandle) {
+      readStream = fs.createReadStream(tempHandle.filePath);
+      readStream.on('end', () => {
+        finished = true;
+        cleanup();
+      });
       readStream.on('error', (err) => {
+        finished = true;
+        cleanup();
         outputStream.emit('error', err);
-        fs.unlink(tempPath, () => {});
       });
       readStream.pipe(outputStream);
+    } else {
+      finished = true;
+      clearTimeout(timer);
     }
   });
 
   // Pipe input to FFmpeg stdin
   inputStream.pipe(ffmpegProcess.stdin);
 
-  if (!tempPath) {
+  if (!tempHandle) {
     ffmpegProcess.stdout.pipe(outputStream);
   }
 

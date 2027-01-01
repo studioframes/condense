@@ -25,7 +25,7 @@ const DISCARDABLE_TABLES = new Set([
  * @returns {{ buffer: Buffer, outMime: string, stats: Object }}
  */
 function optimizeFont(fontBuffer, options = {}) {
-  if (fontBuffer.length < 12) {
+  if (!Buffer.isBuffer(fontBuffer) || fontBuffer.length < 12) {
     throw new Error('Invalid font binary: buffer too small');
   }
 
@@ -40,9 +40,8 @@ function optimizeFont(fontBuffer, options = {}) {
     outMime = 'font/woff2';
   }
 
-  // If WOFF or WOFF2, font is already compressed, perform table cleaning where applicable
+  // If WOFF or WOFF2, font is already compressed
   if (magic !== SFNT_TTF && magic !== SFNT_OTTO && magic !== SFNT_TRUE) {
-    // Return buffer with proper mime
     return {
       buffer: fontBuffer,
       outMime,
@@ -56,11 +55,18 @@ function optimizeFont(fontBuffer, options = {}) {
   }
 
   const numTables = fontBuffer.readUInt16BE(4);
+  const directoryEnd = 12 + numTables * 16;
+  if (directoryEnd > fontBuffer.length) {
+    throw new Error('Invalid font binary: table directory exceeds buffer length');
+  }
+
   const tables = [];
   const tablesToRemove = new Set(DISCARDABLE_TABLES);
 
-  if (options.stripTables) {
-    for (const t of options.stripTables) tablesToRemove.add(t);
+  if (Array.isArray(options.stripTables)) {
+    for (const t of options.stripTables) {
+      if (typeof t === 'string') tablesToRemove.add(t);
+    }
   }
 
   let tableDirOffset = 12;
@@ -79,12 +85,16 @@ function optimizeFont(fontBuffer, options = {}) {
       continue;
     }
 
+    if (offset > fontBuffer.length || length > fontBuffer.length - offset) {
+      throw new Error(`Invalid font binary: table "${tag}" extends past end of buffer`);
+    }
+
     const tableData = fontBuffer.subarray(offset, offset + length);
     tables.push({ tag, checksum, offset, length, data: tableData });
   }
 
-  // If no tables were stripped, return original
-  if (removedTableNames.length === 0) {
+  // If no tables were stripped or all tables would be removed, return original
+  if (removedTableNames.length === 0 || tables.length === 0) {
     return {
       buffer: fontBuffer,
       outMime,
@@ -107,7 +117,7 @@ function optimizeFont(fontBuffer, options = {}) {
     entrySelector++;
   }
   searchRange *= 16;
-  const rangeShift = newNumTables * 16 - searchRange;
+  const rangeShift = Math.max(0, newNumTables * 16 - searchRange);
 
   const header = Buffer.alloc(12);
   header.writeUInt32BE(magic, 0);
@@ -119,8 +129,8 @@ function optimizeFont(fontBuffer, options = {}) {
   const tableDirectory = Buffer.alloc(newNumTables * 16);
   let currentDataOffset = 12 + newNumTables * 16;
 
-  // Sort tables alphabetically by tag (OpenType specification requirement)
-  tables.sort((a, b) => a.tag.localeCompare(b.tag));
+  // Sort tables in strict ASCII code-point order (OpenType specification requirement)
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
 
   const tableDataBlocks = [];
 

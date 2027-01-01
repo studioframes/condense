@@ -1,22 +1,27 @@
-# Enterprise Telemetry & ROI Tracking Guide
+# Local Telemetry & ROI Tracking Guide
 
-Optimizing assets reduces page load latency, cuts egress bandwidth costs, and lowers the carbon footprint of digital infrastructure.
+Optimizing assets reduces transfer size, latency, and infrastructure costs.
 
-Condense v1.0.0 includes an in-memory **Enterprise Telemetry & ROI Service** (`telemetryService`) that tracks asset savings in real time and calculates quantifiable financial and environmental impacts.
+Condense includes an optional, strictly local, in-memory **Telemetry & ROI Service** exported as `telemetry` from `@studioframes/condense`. It tracks aggregate byte counts and processing times inside the current process only—**no data is ever transmitted externally or written to disk.**
+
+> [!NOTE]
+> Cost and carbon numbers returned under `roi` are **heuristic estimates** based on fixed reference constants (`$0.08 / GB` CDN egress and `0.2 g CO₂ / MB` transferred), not audited billing or carbon-accounting measurements.
 
 ---
 
-## 1. Metrics Tracked
+## 1. Metrics Returned by `telemetry.getMetrics()`
 
-The `telemetryService` aggregates:
-- **`totalFiles`**: Total number of assets processed.
-- **`totalOriginalBytes`**: Combined input file size.
-- **`totalOptimizedBytes`**: Combined output file size.
-- **`totalSavedBytes`**: Total bytes prevented from being served over networks.
-- **`averageReductionRatio`**: Percentage size reduction achieved.
-- **`byMimeType`**: Granular breakdown of files processed and bytes saved per MIME category.
-- **`estimatedCostSavingsUsd`**: Estimated dollar savings based on industry cloud egress rates ($0.08 per GB).
-- **`estimatedCarbonReductionGrams`**: Estimated reduction in grams of $\text{CO}_2$ ($\sim 0.0000003\,\text{gCO}_2/\text{byte}$).
+- **`uptimeSeconds`**: Seconds since initialization or the last `reset()`.
+- **`totalRequests`** / **`totalFiles`**: Total recorded optimization events.
+- **`totalBytesIn`** / **`totalBytesOut`** / **`totalBytesSaved`**: Aggregate byte counters.
+- **`overallReductionPercent`**: Percentage reduction across all recorded bytes.
+- **`throughputMBps`**: Aggregate input throughput in MB/s.
+- **`roi`**:
+  - `estimatedBandwidthSavedGB`: Saved gigabytes (3 decimal places).
+  - `estimatedCostSavingsUSD`: Estimated egress cost savings (`GB * $0.08`).
+  - `estimatedCo2SavedGrams`: Estimated emissions avoided (`MB * 0.2 g`).
+- **`categories`**: Per-category breakdown (`image`, `media`, `text`, `esbuild`, `wasm`, `archive`, `font`, `pdf`), each containing `{ filesProcessed, bytesIn, bytesOut, bytesSaved, reductionPercent, avgDurationMs }`.
+- **`recentEvents`**: The last 10 recorded events (up to 50 retained internally).
 
 ---
 
@@ -24,56 +29,37 @@ The `telemetryService` aggregates:
 
 ### Recording Events
 
-The internal controller and services automatically record operations, but you can also record custom pipeline events directly:
-
 ```javascript
-const { telemetryService } = require('@studioframes/condense');
+const { telemetry } = require('@studioframes/condense');
 
-// Record an optimization event: (mimeType, originalBytes, optimizedBytes)
-telemetryService.record('image/jpeg', 2048000, 512000);
+// telemetry.record(category, bytesIn, bytesOut, durationMs?, metadata?)
+telemetry.record('image', 2048000, 512000, 42);
 ```
 
-### Querying Real-Time Metrics
+Reserved core event fields (`timestamp`, `category`, `bytesIn`, `bytesOut`, `savedBytes`, `durationMs`) cannot be overwritten by custom `metadata`.
+
+### Querying Metrics
 
 ```javascript
-const { telemetryService } = require('@studioframes/condense');
+const { telemetry } = require('@studioframes/condense');
 
-const metrics = telemetryService.getMetrics();
+const metrics = telemetry.getMetrics();
 
-console.log('--- Condense Optimization Report ---');
 console.log(`Files Processed: ${metrics.totalFiles}`);
-console.log(`Bandwidth Saved: ${metrics.totalSavedBytesFormatted}`);
-console.log(`Average Reduction: ${(metrics.averageReductionRatio * 100).toFixed(1)}%`);
-console.log(`Est. Egress Cost Savings: $${metrics.estimatedCostSavingsUsd}`);
-console.log(`Est. Carbon Avoidance: ${metrics.estimatedCarbonReductionGrams} gCO2`);
-```
-
-### Querying Format-Specific Breakdown
-
-```javascript
-const metrics = telemetryService.getMetrics();
-
-for (const [mime, data] of Object.entries(metrics.byMimeType)) {
-  console.log(`${mime}: ${data.files} files, ${(data.savedBytes / 1024).toFixed(1)} KB saved`);
-}
+console.log(`Bytes Saved: ${metrics.totalBytesSaved}`);
+console.log(`Overall Reduction: ${metrics.overallReductionPercent}%`);
+console.log(`Est. Cost Savings: $${metrics.roi.estimatedCostSavingsUSD}`);
+console.log(`Est. CO2 Avoided: ${metrics.roi.estimatedCo2SavedGrams} g`);
 ```
 
 ### Resetting Metrics
 
-For isolated test suites or periodic metric flushing:
-
 ```javascript
-telemetryService.reset();
+telemetry.reset();
 ```
 
 ---
 
-## 3. Integrating with Dashboards & APMs
+## 3. HTTP Endpoints
 
-Because `telemetryService.getMetrics()` returns a pure JavaScript object, it integrates into Datadog, Prometheus, Grafana, CloudWatch, or custom administrative dashboards:
-
-```javascript
-app.get('/metrics', (req, res) => {
-  res.json(telemetryService.getMetrics());
-});
-```
+When mounted as an Express app or run via the CLI server, both `GET /metrics` and `GET /telemetry` return `telemetry.getMetrics()` as JSON.

@@ -36,9 +36,14 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported by opening a report in our **GitHub Discussions** safety queue. All complaints will be reviewed and investigated promptly and fairly.
+**Please do not report incidents in public channels such as GitHub Issues or public GitHub Discussions.**
 
-All community leaders are obligated to respect the privacy and security of the reporter of any incident.
+Instances of abusive, harassing, or otherwise unacceptable behavior should be reported **privately** to the project maintainers via one of the following confidential channels:
+
+- **Private Repository Report:** Use the repository's **Security → Advisories → Report a vulnerability** flow if the incident involves immediate safety, harassment, or privacy risks (maintainers can designate private maintainer contact details in repository settings).
+- **Direct Maintainer Contact:** Reach out privately to the Studio Frames maintainers listed on the organization profile (`https://github.com/studioframes`).
+
+All complaints will be reviewed and investigated promptly and fairly. All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
 ### Enforcement Guidelines
 
@@ -52,7 +57,7 @@ Community leaders will follow these Community Impact Guidelines in determining t
 #### 2. Warning
 
 - **Community Impact:** A violation through a single incident or series of actions.
-- **Consequence:** A warning with consequences for continued behavior. No interaction with the people involved, including unsolicited interaction with those enforcing the Code of Conduct, for a specified period of time. This includes avoiding interactions in community spaces as well as external channels like social media. Violating these terms may lead to a permanent ban.
+- **Consequence:** A warning with consequences for continued behavior. No interaction with the people involved, including unsolicited interaction with those enforcing the Code of Conduct, for a specified period of time. Violating these terms may lead to a permanent ban.
 
 #### 3. Temporary Ban
 

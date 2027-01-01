@@ -8,6 +8,7 @@ body:
       value: |
         ### Thanks for reporting a Condense issue
         Please fill out the form below with the real usage mode, asset type, and reproduction steps so we can investigate quickly.
+        **Do not report security vulnerabilities here** — follow [SECURITY.md](../../SECURITY.md) for private disclosure.
 
   - type: dropdown
     id: usage_mode
@@ -27,7 +28,7 @@ body:
     attributes:
       label: Package Version
       description: Which version of Condense are you using?
-      placeholder: 'e.g. 1.0.0'
+      placeholder: 'e.g. 1.0.7'
     validations:
       required: false
 
@@ -96,7 +97,7 @@ body:
       description: Include the runtime details most relevant to debugging.
       placeholder: |
         - OS: [e.g. Ubuntu 24.04]
-        - Node.js Version: [e.g. v20.11.0]
+        - Node.js Version: [e.g. v22.14.0]
         - FFmpeg Version: [e.g. v6.0]
     validations:
       required: true

@@ -123,13 +123,20 @@ function mangleTokens(bundle, options = {}) {
   const classMap = new Map();
   const idMap = new Map();
 
+  const preservePatterns = Array.isArray(options.preservePatterns)
+    ? options.preservePatterns.filter((p) => p instanceof RegExp)
+    : [];
+
+  const shouldPreserve = (name) =>
+    reserved.has(name) || preservePatterns.some((re) => re.test(name));
+
   // 1. Scan CSS for class selectors (.class-name) and ID selectors (#element-id)
   if (cssStr) {
     const cssClassRegex = /\.([a-zA-Z0-9_-]+)/g;
     let match;
     while ((match = cssClassRegex.exec(cssStr)) !== null) {
       const cls = match[1];
-      if (!classMap.has(cls) && !reserved.has(cls) && cls.length > 2) {
+      if (!classMap.has(cls) && !shouldPreserve(cls) && cls.length > 2) {
         classMap.set(cls, nextClassId());
       }
     }
@@ -137,7 +144,7 @@ function mangleTokens(bundle, options = {}) {
     const cssIdRegex = /#([a-zA-Z0-9_-]+)/g;
     while ((match = cssIdRegex.exec(cssStr)) !== null) {
       const id = match[1];
-      if (!idMap.has(id) && !reserved.has(id) && id.length > 2) {
+      if (!idMap.has(id) && !shouldPreserve(id) && id.length > 2) {
         idMap.set(id, nextElementId());
       }
     }
@@ -150,7 +157,7 @@ function mangleTokens(bundle, options = {}) {
     while ((match = htmlClassRegex.exec(htmlStr)) !== null) {
       const classes = match[1].split(/\s+/);
       for (const cls of classes) {
-        if (cls && !classMap.has(cls) && !reserved.has(cls) && cls.length > 2) {
+        if (cls && !classMap.has(cls) && !shouldPreserve(cls) && cls.length > 2) {
           classMap.set(cls, nextClassId());
         }
       }
@@ -159,7 +166,7 @@ function mangleTokens(bundle, options = {}) {
     const htmlIdRegex = /id=["']([^"']+)["']/g;
     while ((match = htmlIdRegex.exec(htmlStr)) !== null) {
       const id = match[1].trim();
-      if (id && !idMap.has(id) && !reserved.has(id) && id.length > 2) {
+      if (id && !idMap.has(id) && !shouldPreserve(id) && id.length > 2) {
         idMap.set(id, nextElementId());
       }
     }

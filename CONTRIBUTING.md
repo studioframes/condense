@@ -53,6 +53,7 @@ Condense uses Node's built-in test framework. Tests live in the `tests/` directo
 - **telemetryService.test.js** — Telemetry, byte savings, ROI, and carbon tracking
 - **tokenManglingService.test.js** — Coordinated HTML/CSS/JS token shortening
 - **workerPool.test.js** — Worker thread pool parallel task dispatching
+- **securityHardening.test.js** — Security regressions (ignore-marker spoofing, attribute escaping, malformed binaries, archive traversal, PDF limits, HTTP/CLI guards)
 - **helpers.js** — Shared test utilities
 
 Tests are development-only and excluded from published npm packages via `.npmignore`.
@@ -84,10 +85,11 @@ Common issues caught: unused variables, unreachable code, inconsistent spacing, 
 Before submitting a PR, ensure:
 
 ```bash
-npm run lint       # No linting errors
-npm run format     # Code is formatted
-npm test           # All tests pass
-npm run build      # Current repository build step remains valid
+npm run lint                       # No linting errors
+npm run format                     # Code is formatted
+npm test                           # All tests pass
+npm audit --audit-level=moderate   # No known moderate+ advisories
+npm run build                      # Current repository build step remains valid
 ```
 
 ## Submission Workflow

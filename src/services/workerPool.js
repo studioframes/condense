@@ -3,6 +3,8 @@
 const { Worker, isMainThread, parentPort } = require('worker_threads');
 const os = require('os');
 
+const DEFAULT_MAX_QUEUE_SIZE = 500;
+
 /**
  * Worker thread execution handler (when running inside worker thread)
  */
@@ -46,13 +48,16 @@ if (!isMainThread && parentPort) {
  * WorkerPool manages a pool of background worker threads.
  */
 class WorkerPool {
-  constructor(poolSize = Math.max(1, Math.min(4, os.cpus().length))) {
-    this.poolSize = poolSize;
+  constructor(poolSize = Math.max(1, Math.min(4, os.cpus().length)), maxQueueSize = DEFAULT_MAX_QUEUE_SIZE) {
+    this.poolSize = Math.max(1, Number(poolSize) || 1);
+    this.maxQueueSize = Math.max(1, Number(maxQueueSize) || DEFAULT_MAX_QUEUE_SIZE);
     this.workers = [];
     this.freeWorkers = [];
     this.queue = [];
     this.taskIdCounter = 0;
     this.pendingTasks = new Map();
+    this.activeTaskByWorker = new Map();
+    this.deadWorkers = new WeakSet();
     this.isDestroyed = false;
 
     if (isMainThread) {
@@ -60,16 +65,23 @@ class WorkerPool {
     }
   }
 
+  _spawnWorker() {
+    const worker = new Worker(__filename);
+    worker.unref(); // Don't hold open process
+    worker.on('message', (msg) => this._onWorkerMessage(worker, msg));
+    worker.on('error', (err) => this._handleWorkerFailure(worker, err));
+    worker.on('exit', (code) => {
+      this._handleWorkerFailure(worker, new Error(`Worker exited unexpectedly with code ${code}`));
+    });
+    this.workers.push(worker);
+    this.freeWorkers.push(worker);
+    return worker;
+  }
+
   _initWorkers() {
     for (let i = 0; i < this.poolSize; i++) {
       try {
-        const worker = new Worker(__filename);
-        worker.unref(); // Don't hold open process
-        worker.on('message', (msg) => this._onWorkerMessage(worker, msg));
-        worker.on('error', (err) => this._onWorkerError(worker, err));
-        worker.on('exit', () => this._onWorkerExit(worker));
-        this.workers.push(worker);
-        this.freeWorkers.push(worker);
+        this._spawnWorker();
       } catch {
         // Fallback for restricted environments
       }
@@ -79,6 +91,8 @@ class WorkerPool {
   _onWorkerMessage(worker, msg) {
     worker.unref();
     const { taskId, success, result, error } = msg;
+    this.activeTaskByWorker.delete(worker);
+
     const pending = this.pendingTasks.get(taskId);
     if (pending) {
       this.pendingTasks.delete(taskId);
@@ -91,11 +105,17 @@ class WorkerPool {
         pending.reject(new Error(error));
       }
     }
-    this.freeWorkers.push(worker);
-    this._processNext();
+
+    if (!this.isDestroyed && !this.deadWorkers.has(worker)) {
+      this.freeWorkers.push(worker);
+      this._processNext();
+    }
   }
 
-  _onWorkerError(worker, _err) {
+  _handleWorkerFailure(worker, err) {
+    if (this.deadWorkers.has(worker)) return;
+    this.deadWorkers.add(worker);
+
     const idx = this.workers.indexOf(worker);
     if (idx !== -1) {
       this.workers.splice(idx, 1);
@@ -104,28 +124,41 @@ class WorkerPool {
     if (freeIdx !== -1) {
       this.freeWorkers.splice(freeIdx, 1);
     }
-    if (!this.isDestroyed) {
+
+    // Reject the in-flight task owned by this worker so callers never hang
+    const activeTaskId = this.activeTaskByWorker.get(worker);
+    this.activeTaskByWorker.delete(worker);
+    if (activeTaskId !== undefined) {
+      const pending = this.pendingTasks.get(activeTaskId);
+      if (pending) {
+        this.pendingTasks.delete(activeTaskId);
+        pending.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
+
+    if (!this.isDestroyed && this.workers.length < this.poolSize) {
       try {
-        const newWorker = new Worker(__filename);
-        newWorker.unref();
-        newWorker.on('message', (msg) => this._onWorkerMessage(newWorker, msg));
-        newWorker.on('error', (e) => this._onWorkerError(newWorker, e));
-        newWorker.on('exit', () => this._onWorkerExit(newWorker));
-        this.workers.push(newWorker);
-        this.freeWorkers.push(newWorker);
+        this._spawnWorker();
         this._processNext();
-      } catch {}
+      } catch {
+        // If respawning fails, drain queued tasks directly
+      }
     }
   }
 
+  _onWorkerError(worker, err) {
+    this._handleWorkerFailure(worker, err);
+  }
+
   _onWorkerExit(worker) {
-    this._onWorkerError(worker, new Error('Worker exited unexpectedly'));
+    this._handleWorkerFailure(worker, new Error('Worker exited unexpectedly'));
   }
 
   _processNext() {
     if (this.queue.length === 0 || this.freeWorkers.length === 0) return;
     const task = this.queue.shift();
     const worker = this.freeWorkers.shift();
+    this.activeTaskByWorker.set(worker, task.taskId);
     worker.ref();
     worker.postMessage(task);
   }
@@ -136,6 +169,10 @@ class WorkerPool {
   async runTask(taskData) {
     if (this.isDestroyed || this.workers.length === 0) {
       return this._runDirect(taskData);
+    }
+
+    if (this.queue.length >= this.maxQueueSize) {
+      throw new Error(`Worker pool queue is full (max ${this.maxQueueSize} tasks).`);
     }
 
     return new Promise((resolve, reject) => {
@@ -172,8 +209,18 @@ class WorkerPool {
 
   destroy() {
     this.isDestroyed = true;
+    const shutdownErr = new Error('Worker pool destroyed');
+
+    for (const [, pending] of this.pendingTasks.entries()) {
+      pending.reject(shutdownErr);
+    }
+    this.pendingTasks.clear();
+    this.activeTaskByWorker.clear();
+    this.queue.length = 0;
+
     for (const w of this.workers) {
-      w.terminate();
+      this.deadWorkers.add(w);
+      Promise.resolve(w.terminate()).catch(() => {});
     }
     this.workers = [];
     this.freeWorkers = [];
@@ -184,7 +231,7 @@ class WorkerPool {
 let globalPool = null;
 
 function getWorkerPool() {
-  if (!globalPool) {
+  if (!globalPool || globalPool.isDestroyed) {
     globalPool = new WorkerPool();
   }
   return globalPool;

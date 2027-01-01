@@ -1,6 +1,6 @@
 {
   "name": "@studioframes/condense",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Condense is the fast, all-in-one, stateless file optimization engine.",
   "main": "src/index.js",
   "bin": {
@@ -28,19 +28,20 @@
   "author": "Studio Frames",
   "license": "Apache-2.0",
   "dependencies": {
+    "@minify-html/node": "^0.18.1",
     "clean-css": "^5.3.3",
     "esbuild": "^0.28.2",
     "express": "^5.3.0",
     "fflate": "^0.8.4",
     "ffmpeg-static": "^5.3.0",
-    "html-minifier-terser": "^8.0.0",
     "htmlparser2": "^12.0.0",
     "js-yaml": "^5.6.2",
-    "lru-cache": "^11.6.8",
+    "lightningcss": "^1.33.0",
+    "lru-cache": "^11.6.9",
     "multer": "^2.5.0",
-    "sharp": "^0.35.4",
-    "svgo": "^3.0.3",
-    "terser": "^5.51.2"
+    "sharp": "^0.35.6",
+    "svgo": "^4.1.0",
+    "terser": "^5.51.4"
   },
   "repository": {
     "type": "git",
@@ -55,5 +56,10 @@
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "prettier": "^3.10.3"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.2"
   }
 }

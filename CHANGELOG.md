@@ -2,6 +2,64 @@
 
 # v1.x
 
+## v1.0.7 (2027-01-01)
+
+### Added
+
+- ` ` Added `ETHICS.md` documenting local-only telemetry, heuristic ROI/CO₂ disclosures, privacy guarantees, and acceptable-use boundaries.
+- ` ` Added `tests/securityHardening.test.js` covering ignore-marker spoofing, inline script integrity, attribute escaping, malformed binaries, archive traversal, PDF limits, and HTTP/CLI guards.
+
+### Changed
+
+- ` ` Migrated HTML minification from `html-minifier-terser` to `@minify-html/node` (`minify_js: false`, `minify_css: false`) paired with `esbuild` for inline `<script>` blocks and `lightningcss` for CSS/inline `<style>` blocks, retaining `clean-css` for LESS/SCSS fallback.
+- ` ` Updated `README.md`, `DEPENDENCIES.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`, and `docs/` (`api.md`, `configuration.md`, `telemetry.md`) to match actual SDK exports, runtime limits, private reporting channels, and CLI behavior.
+
+### Removed
+
+- ` ` Removed `html-minifier-terser` due to unpatched upstream security advisories.
+
+### Fixes & Security
+
+- [`0bf3a22`](https://github.com/studioframes/condense/commit/0bf3a22) FFmpeg External Protocol Restriction (`mediaService`): Restricted FFmpeg invocations to `-protocol_whitelist pipe,fd` so crafted uploaded media cannot trigger external network or filesystem protocol access.
+- [`9c3a622`](https://github.com/studioframes/condense/commit/9c3a622) SVG Sprite Script Sanitization (`svgSpriteService`): Enabled SVGO `removeScripts` when optimizing and packing spritesheets to strip executable scripts and unsafe script handlers.
+- [`d72720f`](https://github.com/studioframes/condense/commit/d72720f) FFmpeg Filter Injection Mitigation (`mediaService`): Added strict numeric validation for video `width`/`height` (`1..16384` integers) and `fps` (`>0..240`) before building `-vf` filter strings.
+- [`01231ec`](https://github.com/studioframes/condense/commit/01231ec) ZIP Decompression Amplification Guard (`archiveService`): Enforced bounded entry count (`10,000`) and uncompressed byte limits (`256 MB`) during in-memory extraction to prevent archive bomb DoS.
+- [`fdd5605`](https://github.com/studioframes/condense/commit/fdd5605) Token Mangling Performance Fix (`tokenManglingService`): Replaced repeated full-document scans per discovered token with single-pass CSS regex and quoted-JS string replacers.
+- [`b69916c`](https://github.com/studioframes/condense/commit/b69916c) Responsive Image Matrix Width Bounds (`imageService`, `optimizeController`): Deduplicated and capped custom width lists to at most 12 integer values within `1..10000` to prevent excessive image processing.
+- ` ` HTML Ignore-Marker & Inline Script Safety (`textService`): Replaced comment-based ignore markers with per-call random placeholders via `htmlparser2` and delegated inline `<script>` minification to `esbuild` with `</script` escaping to avoid `@minify-html/node` collapsing `//` comments.
+- ` ` Responsive `<picture>` Attribute Escaping (`imageService`): Escaped dynamic `alt`, `className`, `sizes`, `loading`, and MIME attributes with `escapeHtmlAttr` and restricted perceptual target formats to an allowlist.
+- ` ` FFmpeg Process Leak & Temp File Hardening (`mediaService`): Added 30s default timeouts (120s max), capped `stderr` draining, `stdin` error handling, early consumer-abort termination, and private `mkdtemp` UUID temp files for MP4 `faststart`.
+- ` ` Font SFNT Bounds & Underflow Checks (`fontService`): Validated table directory offsets/lengths against buffer size, guarded zero-table `rangeShift` underflow, and sorted tags deterministically in ASCII order.
+- ` ` WebAssembly LEB128 & Section Validation (`wasmService`): Added 8-byte header validation, max 5-byte unsigned LEB128 decoding, and bounds checks on section sizes and custom-section names to prevent truncated reads or infinite backward loops.
+- ` ` Archive Path Traversal & Spoofed Size Checks (`archiveService`): Rejected traversal, null-byte, absolute, and prototype-key entry names, verified actual decompressed byte totals, and repacked entries using a null-prototype map.
+- ` ` PDF Inflation Bomb & Stream Safety (`pdfService`): Enforced `maxOutputLength` caps (`16 MB` per stream, `64 MB` total) on `zlib.inflateSync` and skipped line-based comment stripping inside binary stream payloads.
+- ` ` SVG Sprite Parser & Header Sanitization (`svgSpriteService`, `optimizeController`): Replaced repeated stripping loops with a linear-time parser, validated `viewBox` strictly, sanitized identifiers, and stripped control characters from `X-Condense-Symbols` headers.
+- ` ` Prototype-Key & Option Allowlist Guards (`presetService`, `optimizeController`): Blocked unsafe prototype keys (`__proto__`, `constructor`, `prototype`), used null-prototype objects in `listPresets()`, and allowlisted request option keys instead of spreading raw inputs.
+- ` ` Worker Pool Crash & Queue Bounds (`workerPool`): Tracked active tasks per worker to reject pending promises on crash, deduplicated `error`/`exit` events via `WeakSet`, capped queued jobs at `500`, and cleaned up pending work on `destroy()`.
+- ` ` Pipeline Stream Cap, Cache Hashing & Telemetry Guards (`pipelineService`, `cacheService`, `telemetryService`): Added a `50 MB` default stream buffer cap, deterministic delimiter-safe cache keys, and reserved-field protection for telemetry entries.
+- ` ` HTTP Security Defaults & Error Masking (`app.js`): Disabled `X-Powered-By`, added `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, switched to `extended: false`, deduplicated timeout callbacks, and masked `5xx` details outside development.
+- ` ` CLI Symlink Guard, Confinement & Exit Codes (`bin/cli.js`): Skipped symlinks with visited-directory cycle tracking, confined outputs within `outputDir`, validated flag values, set `process.exitCode = 1` on errors, and added `SIGINT`/`SIGTERM` shutdown.
+- ` ` Transitive SVG Selector/DOM Advisories (`package.json`): Added patched overrides for `css-select`, `css-what`, and `domutils` alongside `svgo` `v4.1.0` to eliminate remaining `npm audit` findings.
+
+### Dependencies
+
+- [`f842567`](https://github.com/studioframes/condense/commit/f842567) Update `sharp` from `0.35.5` to `0.35.6`
+- [`3355e27`](https://github.com/studioframes/condense/commit/3355e27) Update `lru-cache` from `11.5.3` to `11.6.6`
+- [`e041c2e`](https://github.com/studioframes/condense/commit/e041c2e) Update `qs` from `6.17.1` to `6.17.2`
+- ` ` Add `@minify-html/node` (`^0.18.1`)
+- ` ` Add `lightningcss` (`^1.33.0`)
+- ` ` Remove `html-minifier-terser` (`^8.0.0`)
+- ` ` Update `js-yaml` from `5.5.0` to `5.6.2`
+- ` ` Update `lru-cache` from `11.6.6` to `11.6.9`
+- ` ` Update `terser` from `5.51.2` to `5.51.4`
+- ` ` Add security overrides for `css-select` (`^7.0.0`), `css-what` (`^8.1.0`), and `domutils` (`^4.1.2`)
+
+### DevDependencies
+
+- ` ` Update `@types/node` from `26.6.6` to `26.6.12`
+- ` ` Update `eslint` from `9.35.9` to `10.17.0`
+- ` ` Update `prettier` from `3.10.1` to `3.10.3`
+
 ## v1.0.6 (2026-11-13)
 
 ### Fixes & Security

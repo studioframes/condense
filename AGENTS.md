@@ -14,20 +14,20 @@ Condense is a high-performance, stateless optimization engine for images, media,
   - `src/middleware/`: upload and request processing middleware
   - `src/services/`: optimization helpers:
     - `imageService.js` / `ssimService.js`: image compression, dynamic resizing, SSIM/PSNR perceptual tuning, responsive matrix
-    - `textService.js` / `esbuildService.js`: code & markup minification (HTML, CSS, JS, TS, JSX, JSON, YAML, SCSS, LESS, GraphQL)
+    - `textService.js` / `esbuildService.js`: code & markup minification (HTML via `@minify-html/node` + `esbuild`, CSS via `lightningcss`, JS via `terser`, SVG via `svgo` v4, LESS/SCSS via `clean-css`, TS/JSX via `esbuild`, JSON, XML, YAML, GraphQL)
     - `tokenManglingService.js`: cross-document HTML/CSS/JS token shortening
     - `svgSpriteService.js`: SVG icon `<symbol>` spritesheet packing
     - `archiveService.js`: in-memory recursive ZIP decompression, asset optimization, and DEFLATE repacking
     - `fontService.js`: SFNT and WOFF OpenType font metadata table stripping
-    - `pdfService.js`: in-memory PDF comment and stream compression
-    - `mediaService.js`: FFmpeg streaming, faststart, and thumbnail extraction
+    - `pdfService.js`: in-memory PDF comment and XMP stripping with bounded stream scanning
+    - `mediaService.js`: FFmpeg streaming with timeouts, private temp faststart, and WebP thumbnail extraction
     - `wasmService.js`: WebAssembly binary section stripping
     - `workerPool.js`: multi-threaded `worker_threads` pool with main-thread fallback
     - `pipelineService.js`: fluent chainable builder API (`createPipeline`)
     - `presetService.js`: built-in recipes and custom preset registry
-    - `telemetryService.js`: real-time byte savings, financial ROI, and carbon tracking
+    - `telemetryService.js`: local in-memory byte savings, ROI estimate, and carbon estimate tracking
     - `cacheService.js`: in-memory LRU caching
-- `bin/`: CLI entry points (`bin/cli.js`, `bin/commands.js`, `bin/ui.js`)
+- `bin/`: CLI entry point (`bin/cli.js`)
 - `tests/`: Node.js / Bun test suite (`node --test`)
 - `demo/`: example assets and sample outputs
 - `examples/`: small usage examples for CLI, middleware, and SDK usage
