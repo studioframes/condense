@@ -4,7 +4,7 @@
   "description": "Condense is the fast, all-in-one, stateless file optimization engine.",
   "main": "src/index.js",
   "bin": {
-    "@studioframes/condense": "./bin/cli.js"
+    "condense": "./bin/cli.js"
   },
   "engines": {
     "node": ">=20.9.0"
