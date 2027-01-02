@@ -248,6 +248,29 @@ function stripXmlComments(xmlString) {
   return result;
 }
 
+/**
+ * Strips CSS-style block comments safely in linear time.
+ */
+function stripBlockComments(source) {
+  let output = '';
+  let cursor = 0;
+  while (cursor < source.length) {
+    const start = source.indexOf('/*', cursor);
+    if (start === -1) {
+      output += source.slice(cursor);
+      break;
+    }
+    output += source.slice(cursor, start);
+    const end = source.indexOf('*/', start + 2);
+    if (end === -1) {
+      output += source.slice(start);
+      break;
+    }
+    cursor = end + 2;
+  }
+  return output;
+}
+
 function getCleanCssOptions(isExtreme, isBalanced) {
   if (isExtreme) {
     return { level: 2 };
@@ -386,8 +409,7 @@ async function optimizeText(buffer, mimeType, method) {
         output = result.styles;
       } else {
         // Fallback: preserve preprocessor declarations instead of silently dropping rules
-        output = input
-          .replace(/\/\*[\s\S]*?\*\//g, '')
+        output = stripBlockComments(input)
           .replace(/(^|\s)\/\/[^\n]*/g, '$1')
           .replace(/\s+/g, ' ')
           .trim();

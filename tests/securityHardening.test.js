@@ -78,6 +78,15 @@ test('security - text/css uses lightningcss and text/x-scss remains compatible',
   assert.ok(scssRes.buffer.toString('utf8').includes('.box'));
 });
 
+test('security - Less/SCSS fallback strips block comments in linear time', async () => {
+  const repeated = 'a/*x*/'.repeat(5000);
+  const scss = `/* removed block comment */ $c: red; ${repeated} broken {`;
+  const res = await optimizeText(Buffer.from(scss), 'text/x-scss', 'balanced');
+  const out = res.buffer.toString('utf8');
+  assert.ok(!out.includes('removed block comment'), 'Block comments should be removed');
+  assert.ok(!out.includes('/*'), 'Matched block comment markers should be removed');
+});
+
 test('security - generatePictureHtml escapes dynamic attributes', () => {
   const html = generatePictureHtml(
     {
