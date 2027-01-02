@@ -24,10 +24,10 @@ Condense is designed around a modular, stateless, and in-memory execution model.
           ┌─────────────────────┬───────────────────────┼───────────────────────┬─────────────────────┐
           │                     │                       │                       │                     │
 ┌─────────▼─────────┐ ┌─────────▼─────────┐   ┌─────────▼─────────┐   ┌─────────▼─────────┐ ┌─────────▼─────────┐
-│   Image Services  │ │   Text & Code     │   │   Media Services  │   │  Binary & Fonts   │ │   WASM & Archive    │
-│ - sharp           │ │ - html-minifier   │   │ - ffmpeg streams  │   │ - fontService     │ │ - wasmService       │
-│ - ssimService     │ │ - clean-css       │   │ - faststart       │   │ - pdfService      │ │ - archiveService    │
-│ - responsiveMatrix│ │ - terser          │   │ - thumbnails      │   │ - svgSpriteService│ │   (fflate in RAM)   │
+│   Image Services  │ │   Text & Code     │   │   Media Services  │   │  Binary & Fonts   │ │   WASM & Archive  │
+│ - sharp           │ │ - html-minifier   │   │ - ffmpeg streams  │   │ - fontService     │ │ - wasmService     │
+│ - ssimService     │ │ - clean-css       │   │ - faststart       │   │ - pdfService      │ │ - archiveService  │
+│ - responsiveMatrix│ │ - terser          │   │ - thumbnails      │   │ - svgSpriteService│ │   (fflate in RAM) │
 │                   │ │ - esbuildService  │   │                   │   │                   │ │                   │
 │                   │ │ - tokenMangling   │   │                   │   │                   │ │                   │
 └───────────────────┘ └───────────────────┘   └───────────────────┘   └───────────────────┘ └───────────────────┘
