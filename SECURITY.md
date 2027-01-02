@@ -12,6 +12,7 @@ We actively monitor and patch vulnerabilities in `@studioframes/condense`. Pleas
 | **0.1.x** | **Deprecated** | ❌ | End of life. |
 
 > [!CAUTION]
+> **v1.0.6** contains security vulnerabilities that have been fixed in [**v1.0.7**](./CHANGELOG.md#v107-2027-01-01).<br>
 > **v1.0.5** contains a security vulnerability that has been fixed in [**v1.0.6**](./CHANGELOG.md#v106-2026-11-13).<br>
 > **v1.0.4** contains a **critical** security vulnerability that has been fixed in [**v1.0.5**](./CHANGELOG.md#v105-2026-10-17).<br>
 > **v1.0.1** contains a security vulnerability that has been fixed in [**v1.0.2**](./CHANGELOG.md#v102-2026-09-06).<br>
